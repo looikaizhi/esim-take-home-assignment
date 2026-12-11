@@ -26,6 +26,6 @@ describe('the application under test', () => {
   });
 
   it('refuses a database that is not a test database', async () => {
-    await expect(startApp('postgresql://esim:secret@127.0.0.1:5433/esim')).rejects.toThrow('_test');
+    await expect(startApp({ databaseUrl: 'postgresql://esim:secret@127.0.0.1:5433/esim' })).rejects.toThrow('_test');
   });
 });

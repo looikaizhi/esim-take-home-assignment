@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { startApp } from './support/app.js';
 
 async function start(databaseUrl?: string) {
-  const started = await startApp(databaseUrl);
+  const started = await startApp({ databaseUrl });
   onTestFinished(() => started.app.close());
   return started;
 }

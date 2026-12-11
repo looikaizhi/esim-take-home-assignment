@@ -1,5 +1,5 @@
 import type { Channel } from '../generated/prisma/enums.js';
-import type { GroupedProduct } from './grouping.js';
+import { dataOption, type GroupedProduct } from './grouping.js';
 
 /** In the order listings are shown. */
 const destinations: Record<string, string> = {
@@ -41,6 +41,12 @@ export function listingTitle(products: readonly GroupedProduct[]): string {
   const cappedText = capped.length > 0 ? `${capped.join('/')}GB` : '';
   const dataText = quotas.includes(Infinity) ? [cappedText, 'Unlimited'].filter(Boolean).join(' & ') : cappedText;
   return `${place} eSIM Daily ${dataText} · ${daysText}`;
+}
+
+/** One option, for example "China 1GB/Day · 3 Days". */
+export function planName(product: GroupedProduct): string {
+  const days = `${product.usageDays} ${product.usageDays === 1 ? 'Day' : 'Days'}`;
+  return `${destinationName(product.destination)} ${dataOption(product)} · ${days}`;
 }
 
 export function listingDescription(validityDays: number): string {

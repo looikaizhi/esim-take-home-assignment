@@ -1,22 +1,10 @@
-import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { seedCatalogue } from '../prisma/seed-catalogue.js';
-import { startApp, testPricing, testWebsiteKey } from './support/app.js';
+import { startApp, testWebsiteKey } from './support/app.js';
+import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 
 const db = useTestDatabase();
-
-// Four China products from the assignment's catalogue, with their USD cost.
-const chosen = [
-  'A-0047-ES-AU-K7-MQ-D-3D/60D-1GB', // 2.48
-  'A-0047-ES-AU-K7-MQ-D-4D/60D-1GB', // 2.88
-  'A-0047-ES-AU-K7-MQ-D-4D/60D-unlimited', // 12.18
-  'A-0047-ES-AU-MQ-T-K7-3D/60D-5GB', // 4.64
-];
-const all = JSON.parse(readFileSync('data/provider-products.json', 'utf8'));
-const list = all.data.list.filter((product: { productCode: string }) => chosen.includes(product.productCode));
-const catalogue = { ...all, data: { total: list.length, list } };
 
 async function get(key: string | undefined, status: number) {
   const { app } = await startApp();
@@ -29,7 +17,7 @@ const description =
   'Activate this eSIM within 60 days of purchase. The days of your plan count from the first time it connects to a network.';
 
 describe('GET /website/listings', () => {
-  beforeEach(() => seedCatalogue(db, catalogue, testPricing));
+  beforeEach(() => seedChina(db));
 
   it("lists the website's listings, options and prices, with prices as text", async () => {
     await db.listingVariation.update({ where: { sku: 'WEB-CN-DAY-UNL-04D' }, data: { publishedInStock: false } });

@@ -3,7 +3,9 @@ import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
 import { Clock } from '../../src/shared/clock.js';
+import { ProviderGateway } from '../../src/provider/provider-gateway.js';
 import { Decimal } from '../../src/shared/money.js';
+import { FakeProvider, providerSecret } from './fake-provider.js';
 import { requireTestDatabase } from './test-database.js';
 
 export const testPricing = { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.00') };
@@ -22,8 +24,11 @@ export class TestClock extends Clock {
   }
 }
 
-/** The real application, but the background loop is not started and the test sets the time. */
-export async function startApp(databaseUrl = process.env.DATABASE_URL) {
+/**
+ * The real application, but the background loop is not started, the test sets the time, and the
+ * provider is the fake one.
+ */
+export async function startApp({ databaseUrl = process.env.DATABASE_URL, provider = new FakeProvider() } = {}) {
   const clock = new TestClock();
   const module = await Test.createTestingModule({
     imports: [
@@ -32,12 +37,15 @@ export async function startApp(databaseUrl = process.env.DATABASE_URL) {
         port: 0,
         websiteApiKey: testWebsiteKey,
         pricing: testPricing,
+        providerSecret,
       }),],
   })
     .overrideProvider(Clock)
     .useValue(clock)
+    .overrideProvider(ProviderGateway)
+    .useValue(provider)
     .compile();
-  const app: INestApplication<App> = module.createNestApplication();
+  const app: INestApplication<App> = module.createNestApplication({ rawBody: true });
   await app.init();
-  return { app, clock };
+  return { app, clock, provider };
 }

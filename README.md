@@ -21,6 +21,17 @@ npm start              # start the system
 curl -H "x-api-key: local-website-key-change-me-0000000" http://localhost:3100/website/listings
 ```
 
+Our website's server sends each paid order with the same key, and gets back the address of the buyer's order page:
+
+```sh
+curl -X POST http://localhost:3100/website/orders -H "x-api-key: local-website-key-change-me-0000000" \
+  -H "content-type: application/json" \
+  -d '{"orderId":"W1001","placedAt":"2026-01-15T03:58:00Z","paidAt":"2026-01-15T03:59:00Z","totalPaidMyr":"14.88",
+       "items":[{"itemId":"1","sku":"WEB-CN-DAY-1GB-03D","quantity":1,"unitPriceMyr":"14.88"}]}'
+```
+
+The provider sends its webhooks to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`. The provider's HTTP client is not written yet: until it is, every purchase gets "result unknown", so orders wait and nothing is bought.
+
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.

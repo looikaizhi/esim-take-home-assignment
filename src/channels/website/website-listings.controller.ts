@@ -3,6 +3,7 @@ import { listingDescription } from '../../catalog/listing-text.js';
 import { readShopListings } from '../../catalog/shop-listings.js';
 import { Database } from '../../shared/database.js';
 import { WebsiteKeyGuard } from './website-key.guard.js';
+import { websiteShop } from './website-shop.js';
 
 @Controller('website/listings')
 @UseGuards(WebsiteKeyGuard)
@@ -12,7 +13,7 @@ export class WebsiteListingsController {
   /** What the website shows: every listing, and every option buyers have been shown a price for. */
   @Get()
   async list() {
-    const shop = await this.database.shop.findFirstOrThrow({ where: { channel: 'WEBSITE' } });
+    const shop = await websiteShop(this.database);
     const listings = await readShopListings(this.database, shop.id);
     return {
       listings: listings.map((listing) => ({
