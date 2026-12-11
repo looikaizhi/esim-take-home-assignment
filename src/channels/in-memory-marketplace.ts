@@ -19,6 +19,10 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
   readonly pricePushes: { shopCode: string; listingCode: string; prices: [string, string][] }[] = [];
   readonly stockPushes: { shopCode: string; sku: string; inStock: boolean }[] = [];
 
+  async isConnected(): Promise<boolean> {
+    return true;
+  }
+
   /** The platform now holds this version of the order and its refunds, last changed at updatedAt. */
   put(shop: Shop, order: ChannelOrder, updatedAt: Date, refunds: ChannelRefund[]): void {
     this.orders.set(`${shop.id}|${order.externalOrderId}`, { order, refunds, updatedAt });
@@ -60,7 +64,7 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
     });
   }
 
-  async pushStock(shop: Shop, variation: { sku: string }, inStock: boolean): Promise<void> {
+  async pushStock(shop: Shop, _listing: Listing, variation: { sku: string }, inStock: boolean): Promise<void> {
     this.stockPushes.push({ shopCode: shop.code, sku: variation.sku, inStock });
   }
 

@@ -6,6 +6,8 @@ import type { ChannelRefund } from '../refunds/channel-refund.js';
 
 /** What we need from Shopee or Lazada, in our own words. Their field names stay behind it. */
 export interface MarketplaceAdapter {
+  /** Whether the shop can be called now: a seller may have to authorize us first. */
+  isConnected(shop: Shop): Promise<boolean>;
   /** Orders changed between the two times, their refunds included. */
   listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]>;
   /** The order as it is now; null if the platform has no such order. */
@@ -19,7 +21,7 @@ export interface MarketplaceAdapter {
   markShipped(shop: Shop, externalOrderId: string): Promise<void>;
   /** Every price of one listing in one call, so that a half-done change cannot break a limit. */
   pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void>;
-  pushStock(shop: Shop, variation: { sku: string; externalSkuId: string | null }, inStock: boolean): Promise<void>;
+  pushStock(shop: Shop, listing: Listing, variation: { sku: string; externalSkuId: string | null }, inStock: boolean): Promise<void>;
 }
 
 export interface VariationPrice {

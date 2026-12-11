@@ -11,13 +11,14 @@ import { AdminListingsController } from './listings.controller.js';
 import { AdminOrdersController } from './orders.controller.js';
 import { AdminRefundsController } from './refunds.controller.js';
 import { AdminReportController } from './report.controller.js';
+import { ShopAuthorizationController } from './shop-authorization.controller.js';
 import { SessionController } from './session.controller.js';
 import { TodoController } from './todo.controller.js';
 import { TodoList } from './todo-list.js';
 
 @Module({
   imports: [FulfilmentModule, RefundsModule, PricingModule, MarketplaceModule, CatalogModule, FinanceModule],
-  controllers: [SessionController, AdminOrdersController, AdminRefundsController, AdminListingsController, AdminReportController, TodoController],
+  controllers: [SessionController, AdminOrdersController, AdminRefundsController, AdminListingsController, AdminReportController, TodoController, ShopAuthorizationController],
   providers: [AdminSessions, AdminGuard, TodoList],
 })
 export class AdminModule {}

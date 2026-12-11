@@ -3,12 +3,14 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NestFactory } from '@nestjs/core';
 import { startFakeProvider, type FakeProvider } from '../fake-server/fake-provider.js';
+import { startFakeShopee, type FakeShopee } from '../fake-server/fake-shopee.js';
 import { emptyDatabase, migrateDatabase } from '../prisma/scratch-database.js';
 import { seedCatalogue } from '../prisma/seed-catalogue.js';
 import { AppModule } from '../src/app.module.js';
 import { channelNames, destinationName, planName } from '../src/catalog/listing-text.js';
 import { sku } from '../src/catalog/grouping.js';
-import type { InMemoryMarketplaces } from '../src/channels/in-memory-marketplace.js';
+import type { InMemoryMarketplace } from '../src/channels/in-memory-marketplace.js';
+import { ShopeeTokens } from '../src/channels/shopee/shopee-tokens.js';
 import { Marketplaces } from '../src/channels/marketplace.js';
 import { MarketplaceEventsJob, MarketplaceOrders } from '../src/channels/marketplace-orders.js';
 import type { ChannelSettlement } from '../src/finance/channel-settlement.js';
@@ -62,20 +64,26 @@ const CHANNELS: { channel: Channel; shop: string }[] = [
 
 /**
  * Orders from every channel, bought, delivered, refunded in three ways, down to their profit and
- * the report. Everything is the real system but the provider, which is the fake one, and Shopee
- * and Lazada, which are in memory. Empties the database first, so it can be run again.
+ * the report. Everything is the real system but the provider and Shopee, which are the fake
+ * ones, and Lazada, which is in memory. Empties the database first, so it can be run again.
  */
 export async function runDemo(config: Config, print: (line: string) => void): Promise<void> {
   migrateDatabase(config.databaseUrl);
   const provider = await startFakeProvider({ ...config.provider, callbackUrl: '' });
+  const shopee = await startFakeShopee({ ...config.shopee, callbackUrl: '' });
   try {
-    await runWith({ ...config, provider: { ...config.provider, baseUrl: provider.url } }, provider, print);
+    const shopeeAt = { ...config.shopee, baseUrl: shopee.url, authUrl: `${shopee.url}/auth` };
+    await runWith({ ...config, provider: { ...config.provider, baseUrl: provider.url }, shopee: shopeeAt }, provider, shopee, print);
   } finally {
+    await shopee.close();
     await provider.close();
   }
 }
 
-async function runWith(config: Config, provider: FakeProvider, print: (line: string) => void): Promise<void> {
+/** Shopee's id of our shop SP1 in the fake Shopee. */
+const SHOPEE_SHOP = 100001;
+
+async function runWith(config: Config, provider: FakeProvider, shopee: FakeShopee, print: (line: string) => void): Promise<void> {
   const app = await NestFactory.create(AppModule.with(config), {
     logger: new AppLogger({ logLevels: ['error', 'warn'] }),
     rawBody: true,
@@ -89,10 +97,19 @@ async function runWith(config: Config, provider: FakeProvider, print: (line: str
     const { port } = (app.getHttpServer() as Server).address() as AddressInfo;
     const address = `http://127.0.0.1:${port}`;
     provider.options.callbackUrl = `${address}/webhooks/provider`;
+    shopee.options.callbackUrl = `${address}/webhooks/shopee`;
+    shopee.options.signedUrl = `${config.publicUrl}/webhooks/shopee`;
 
     const products = new Map((await database.providerProduct.findMany()).map((p) => [p.productCode, p]));
     const shops = new Map((await database.shop.findMany()).map((s) => [s.code, s]));
-    const marketplaces = app.get(Marketplaces) as InMemoryMarketplaces;
+    // Shopee through its real client, against the fake Shopee: the seller has listed our listings
+    // in Seller Centre, and authorizes us. Lazada runs in memory until its client is written.
+    shopee.addShop(SHOPEE_SHOP, 'Shopee MY shop 1');
+    for (const listing of await database.listing.findMany({ where: { shop: { code: 'SP1' } }, include: { variations: true } })) {
+      shopee.addListing(SHOPEE_SHOP, listing.code, listing.variations.map((v) => v.sku));
+    }
+    await app.get(ShopeeTokens).authorize(shops.get('SP1')!, shopee.authorize(SHOPEE_SHOP), SHOPEE_SHOP);
+    const lazada = app.get(Marketplaces).adapterFor('LAZADA') as InMemoryMarketplace;
     const now = new Date();
     const orders = CHANNELS.flatMap(({ channel, shop }) =>
       SALES.map((sale) => {
@@ -119,9 +136,11 @@ async function runWith(config: Config, provider: FakeProvider, print: (line: str
         include: { items: { include: { units: { include: { attempts: true }, orderBy: { seq: 'asc' } } } }, refundCases: { include: { items: true } } },
       });
     const firstCard = async (order: DemoOrder) => (await saved(order)).items[0]!.units[0]!;
+    const shopeeSeconds = Math.floor(now.getTime() / 1000);
     /** The platform pushes that this order changed, and we read it afresh. */
     const changes = async (order: DemoOrder, refunded: boolean) => {
-      marketplaces.adapterFor(order.channel).put(
+      if (order.channel === 'SHOPEE') return shopeeChanges(order, refunded);
+      lazada.put(
         order.shop,
         {
           externalOrderId: order.externalOrderId,
@@ -139,6 +158,32 @@ async function runWith(config: Config, provider: FakeProvider, print: (line: str
           : [],
       );
       await app.get(MarketplaceOrders).recordPush(order.shop, order.externalOrderId, `${order.externalOrderId} ${refunded}`);
+      await app.get(MarketplaceEventsJob).runOnce();
+    };
+    /** On Shopee: the buyer orders, or Shopee accepts the return of one eSIM, and Shopee pushes that. */
+    const shopeeChanges = async (order: DemoOrder, refunded: boolean) => {
+      const sn = order.externalOrderId;
+      if (!refunded) {
+        shopee.placeOrder(SHOPEE_SHOP, {
+          order_sn: sn,
+          time: shopeeSeconds,
+          lines: [{ sku: order.sku, quantity: order.quantity, price: Number(order.price.toFixed(2)) }],
+          total: Number(order.paid.toFixed(2)),
+        });
+      } else {
+        const [line] = shopee.shops.get(SHOPEE_SHOP)!.orders.get(sn)!.item_list;
+        shopee.putReturn(SHOPEE_SHOP, {
+          return_sn: `${sn}-R1`,
+          order_sn: sn,
+          status: 'ACCEPTED',
+          refund_amount: Number(order.price.toFixed(2)),
+          create_time: shopeeSeconds,
+          time: shopeeSeconds + 1,
+          item: [{ item_id: line!.item_id, model_id: line!.model_id, amount: 1, item_price: Number(order.price.toFixed(2)) }],
+        });
+        shopee.updateOrder(SHOPEE_SHOP, sn, shopeeSeconds + 1, { order_status: 'TO_RETURN' });
+      }
+      await shopee.push(SHOPEE_SHOP, sn);
       await app.get(MarketplaceEventsJob).runOnce();
     };
     const place = async (order: DemoOrder) => {
@@ -173,10 +218,9 @@ async function runWith(config: Config, provider: FakeProvider, print: (line: str
     print(`2. Buying     ${provider.sales.size} eSIMs bought from the provider: one for each ordered, none twice.`);
 
     await app.get(DeliveryJob).runOnce();
-    const chats = CHANNELS.filter(({ channel }) => channel !== 'WEBSITE').map(({ channel }) => marketplaces.adapterFor(channel).messages.length);
     const delivered = await database.esimUnit.count({ where: { status: 'DELIVERED' } });
-    const sent = chats.reduce((a, b) => a + b, 0);
-    print(`3. Delivery   ${delivered} delivered: ${sent} in the Shopee and Lazada chats, ${delivered - sent} on the website's order pages.`);
+    const sent = await database.esimUnit.count({ where: { status: 'DELIVERED', orderItem: { order: { shop: { channel: { not: 'WEBSITE' } } } } } });
+    print(`3. Delivery   ${delivered} delivered: ${sent} through the Shopee and Lazada chats, ${delivered - sent} on the website's order pages.`);
 
     const refunds = orders.filter((order) => order.refund);
     for (const order of refunds.filter((o) => o.refund!.used)) {
@@ -205,7 +249,14 @@ async function runWith(config: Config, provider: FakeProvider, print: (line: str
     print(`4. Refunds    ${stopped} cards refunded and stopped; ${ended} of them were in use, and were ended at the provider.`);
 
     for (const order of refunds.filter((o) => o.channel !== 'WEBSITE')) {
-      marketplaces.adapterFor(order.channel).settle(order.shop, order.externalOrderId, settlement(order, config.feeRates[order.channel], now));
+      const money = settlement(order, config.feeRates[order.channel], now);
+      if (order.channel === 'LAZADA') {
+        lazada.settle(order.shop, order.externalOrderId, money);
+        continue;
+      }
+      // Shopee releases the escrow once the order is completed.
+      shopee.setEscrow(SHOPEE_SHOP, order.externalOrderId, Number(money.entries[0]!.amountMyr.toFixed(2)));
+      shopee.updateOrder(SHOPEE_SHOP, order.externalOrderId, shopeeSeconds + 2, { order_status: 'COMPLETED' });
     }
     await app.get(SettlementJob).runOnce();
     print('5. Money      Shopee and Lazada have settled their refunded orders, and not yet the others.');

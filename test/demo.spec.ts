@@ -18,7 +18,7 @@ describe('the demo', () => {
       expect.arrayContaining([
         '1. Orders  12 paid orders for 21 eSIMs, each sent to us twice.',
         '2. Buying  21 eSIMs bought from the provider: one for each ordered, none twice.',
-        "3. Delivery  21 delivered: 14 in the Shopee and Lazada chats, 7 on the website's order pages.",
+        "3. Delivery  21 delivered: 14 through the Shopee and Lazada chats, 7 on the website's order pages.",
         '4. Refunds  9 cards refunded and stopped; 3 of them were in use, and were ended at the provider.',
         // 54.48 x 0.82 - 36.32
         'Shopee  A sold  54.48  44.67  -36.32  0.00  8.35  estimated',

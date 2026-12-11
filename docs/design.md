@@ -306,12 +306,13 @@ interface ProviderGateway {
 }
 
 interface MarketplaceAdapter { // Shopee and Lazada
+  isConnected(shop: Shop): Promise<boolean>; // false until its seller authorizes us
   listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]>;
   fetchOrder(shop: Shop, externalOrderId: string): Promise<ChannelOrder | null>;
   fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]>;
   fetchSettlement(shop: Shop, externalOrderId: string): Promise<ChannelSettlement | null>;
   pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void>;
-  pushStock(shop: Shop, variation: ListingVariation, inStock: boolean): Promise<void>;
+  pushStock(shop: Shop, listing: Listing, variation: ListingVariation, inStock: boolean): Promise<void>;
   sendEsim(shop: Shop, order: Order, card: DeliverableCard): Promise<void>; // stub
   markShipped(shop: Shop, order: Order): Promise<void>; // stub
 }
@@ -329,7 +330,7 @@ interface MarketplaceAdapter { // Shopee and Lazada
 ## 12. Security and personal data
 
 - **Shop tokens** are encrypted with AES-256-GCM (`node:crypto`). The key comes from an environment variable, and `keyVersion` allows rotation. Production should use a KMS. Lazada requires encryption at rest.
-- **Token refresh** runs under a lock on the credential row, checks again after getting it, and uses a 30-second transaction with a 10-second HTTP timeout. If it fails, the shop becomes `NEEDS_REAUTH`.
+- **Token refresh** runs under a lock on the credential row, checks again after getting it, and uses a 30-second transaction with a 10-second HTTP timeout. If Shopee refuses it, the shop becomes `NEEDS_REAUTH`; if Shopee cannot be reached, it is tried again later.
 - **Buyer details** live in `OrderBuyerPii`, encrypted, and are deleted 90 days after the order was placed. Both platforms set 90 days as the maximum. Region and repeat-buyer flags stay, since they identify nobody.
 - **Admin pages** have one account with its password in an environment variable, and a signed, HTTP-only, same-site cookie.
 - **Website API** needs a key known only to the website's server. The buyer's order page uses a random token, not the order number.

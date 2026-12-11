@@ -73,7 +73,9 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
 
   private async read(orderId: string): Promise<void> {
     const order = await this.database.order.findUniqueOrThrow({ where: { id: orderId }, include: { shop: true } });
-    const settlement = await this.marketplaces.adapterFor(order.shop.channel).fetchSettlement(order.shop, order.externalOrderId);
+    const marketplace = this.marketplaces.adapterFor(order.shop.channel);
+    if (!(await marketplace.isConnected(order.shop))) return; // read again once its seller authorizes us
+    const settlement = await marketplace.fetchSettlement(order.shop, order.externalOrderId);
     if (settlement) await this.save(orderId, settlement);
   }
 

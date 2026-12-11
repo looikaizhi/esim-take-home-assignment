@@ -2,7 +2,7 @@
 
 Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The design is in [docs/design.md](docs/design.md).
 
-[Start](#start) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
+[Start](#start) · [Shopee](#shopee) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
 
 ## Start
 
@@ -14,7 +14,7 @@ cp .env.example .env   # settings; the values in it work as they are
 npm run db:up          # start PostgreSQL
 npm run db:migrate     # create the tables
 npm run seed           # load the 570 products, 4 shops and their listings
-npm run fake-server    # in a second terminal: the fake eSIM provider
+npm run fake-server    # in a second terminal: the fake eSIM provider and the fake Shopee
 npm start              # start the system
 ```
 
@@ -37,7 +37,7 @@ Opened in a browser, that address is the buyer's order page: each eSIM with its 
 
 The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
 
-Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Until the Shopee and Lazada clients are written, both run through an in-memory stand-in, which holds no orders outside the tests and the demo.
+Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Shopee runs through its real client, below; until the Lazada client is written, Lazada runs through an in-memory stand-in, which holds no orders outside the tests and the demo.
 
 Prices are the provider's cost × `PRICE_MARKUP` × `USD_TO_MYR` unless an admin sets one, and are published one listing at a time. A cost change that moves a price by more than 20% waits for an admin, a listing whose prices would break Shopee's 7× stops publishing, and a price that falls below cost after the channel's fee (`FEE_RATE_*`) is flagged. A product the provider stops selling goes out of stock everywhere, its listing kept. The product list is read once a day, every page before anything changes.
 
@@ -46,6 +46,39 @@ Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after th
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.
+
+### Shopee
+
+The client is written from Shopee Open Platform v2's documents, read on open.shopee.com in December 2026. `SHOPEE_BASE_URL` points at the fake Shopee that `npm run fake-server` starts; with the real `https://partner.shopeemobile.com`, the App's partner id and key, and `PUBLIC_URL` set to where Shopee can reach the system, it is the same code.
+
+To connect a shop, open the to-do list in the admin pages, press **Authorize…** on the shop, and pick it at Shopee: the fake shows its two shops. Shopee sends the browser back with a code, which the system exchanges for the shop's tokens. In the fake, a buyer can then order:
+
+```sh
+curl -X POST http://127.0.0.1:3300/fake/orders -H "content-type: application/json" \
+  -d '{"shop_id":100001,"sku":"SP1-CN-DAY-1GB-03D","quantity":1}'
+```
+
+| | How |
+|---|---|
+| Orders | A push (code 3) says that an order changed; every 10 minutes `get_order_list` by `update_time`, and `get_return_list`, list what changed meanwhile. Either way `get_order_detail` reads it afresh. Each line is one model of one item, so two options of one listing are two lines. |
+| Refunds | `get_return_list`, which lists by time only, read from the order's time on, 15 days at a time. `ACCEPTED` refunds the buyer; `CANCELLED` and `CLOSED` end the return without a refund; anything else is still being decided. |
+| Money | `get_escrow_detail`: its `escrow_amount`, final once the order is `COMPLETED`, when Shopee releases it. |
+| Prices and stock | `update_price` and `update_stock`, a listing at a time. The seller creates each listing in Seller Centre with our listing code as its parent SKU and our SKUs as its options'; `search_item` and `get_model_list` find them, and their ids are kept. |
+| Chat and shipping | Stubs, as agreed: they log ids only. |
+| Signatures | HMAC-SHA256 with the partner key: of partner id, path and timestamp, plus access token and shop id for a shop's call; of `PUBLIC_URL/webhooks/shopee`, `\|` and the raw body for a push, which is checked before anything else and answered with 204 and no body. |
+| Tokens | Encrypted with `ENCRYPTION_KEY`. An access token lasts 4 hours and is refreshed 5 minutes before; a refresh token works once, so a refresh holds a lock on the shop's credential row, and two processes refresh once between them. A refused refresh marks the shop as needing authorization: nothing is read or sent for it, and it is on the to-do list. So is an authorization that ends within 7 days; Shopee's last a year at most. |
+
+Answers to the open questions of the design:
+
+- **Endpoint and field names** are as above, checked against the documents.
+- **Does Shopee cancel an eSIM order not marked shipped in time?** Yes: every order has a `ship_by_date`, and "Seller did not Ship" and "Auto Cancel" are among its cancellation reasons. Marking an order shipped is a stub here, so a real integration must ship each order before that date.
+
+Not checked, and to confirm with a real account:
+
+- `get_return_list`'s first page: the document says both that `page_no` defaults to 0 and that its example is 1. The client starts at 1.
+- What `CLOSED` means for a return. The document lists the status without saying; the client reads it as ended without a refund.
+- Whether Shopee signs the request with which the Console checks the push address. The system refuses an unsigned push.
+- An order in `IN_CANCEL`, while the buyer's request to cancel is open, counts as paid: its eSIMs are bought, and refunded if Shopee cancels it.
 
 ### The admin pages
 
@@ -140,6 +173,7 @@ The tests need the first three steps above. They run the real system on a real P
 |---|---|
 | **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer |
 | **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
+| **Shopee** | From Shopee's own pushes and answers, through the real client against the fake Shopee: authorization, tokens refreshed once between two processes, orders, the three kinds of refund, cancellation, settlement, prices and stock |
 | **Refunds** | Every state of a card, refund against purchase and delivery, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
 | **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
 | **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock |
@@ -266,7 +300,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
 | `admin-ui/` | The admin pages, in React |
 | `demo/` | `npm run demo` |
-| `fake-server/` | The fake eSIM provider |
+| `fake-server/` | The fake eSIM provider, and the fake Shopee |
 | `prisma/` | Database schema, migrations, seed |
 | `src/` | The system |
 | `test/` | Tests |

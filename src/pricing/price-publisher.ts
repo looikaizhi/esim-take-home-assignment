@@ -69,7 +69,7 @@ export class PricePublisher {
       if (variation.publishedInStock === inStock && !variation.pushError?.startsWith(STOCK)) continue;
       try {
         if (listing.shop.channel !== 'WEBSITE') {
-          await this.marketplaces.adapterFor(listing.shop.channel).pushStock(listing.shop, variation, inStock);
+          await this.marketplaces.adapterFor(listing.shop.channel).pushStock(listing.shop, listing, variation, inStock);
         }
         await this.database.$transaction([
           this.database.listingVariation.update({ where: { id: variation.id }, data: { publishedInStock: inStock } }),

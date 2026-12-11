@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { channelNames } from '../catalog/listing-text.js';
+import { Marketplaces } from '../channels/marketplace.js';
 import { ProductSyncJob } from '../catalog/product-sync.js';
 import { isWaitingForAdmin } from '../fulfilment/purchase-admin.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -19,6 +20,8 @@ const MINUTE = 60_000;
 const STUCK_AFTER = 30 * MINUTE;
 /** The provider has this long to send an eSIM: a retry can wait half an hour before it is sent at all. */
 const NO_ESIM_AFTER = 60 * MINUTE;
+/** An authorization that ends within this long is something to do. */
+const AUTHORIZATION_REMINDER = 7 * 24 * 60 * MINUTE;
 /** Failures of one event before an admin hears of it. */
 const FAILING_AFTER_TRIES = 3;
 
@@ -46,6 +49,7 @@ export class TodoList {
     private readonly clock: Clock,
     private readonly prices: PricingIssues,
     private readonly products: ProductSyncJob,
+    private readonly marketplaces: Marketplaces,
   ) {}
 
   async list(): Promise<TodoEntry[]> {
@@ -60,6 +64,7 @@ export class TodoList {
       this.providerRefunds(),
       this.priceIssues(),
       this.failingEvents(),
+      this.shopsToConnect(),
       this.silentShops(),
       this.productSync(),
     ]);
@@ -316,13 +321,41 @@ export class TodoList {
     }));
   }
 
+  /** Shops whose seller must authorize us, now or within 7 days. */
+  private async shopsToConnect(): Promise<TodoEntry[]> {
+    const shops = await this.database.shop.findMany({ where: { channel: { in: ['SHOPEE', 'LAZADA'] } }, include: { credential: true } });
+    const soon = new Date(this.clock.now().getTime() + AUTHORIZATION_REMINDER);
+    const entries: TodoEntry[] = [];
+    for (const shop of shops) {
+      const ends = shop.credential?.authExpiresAt;
+      const connected = await this.marketplaces.adapterFor(shop.channel).isConnected(shop);
+      if (connected && !(ends && ends <= soon)) continue;
+      const ended = !connected || ends! <= this.clock.now();
+      entries.push({
+        id: `authorize:${shop.id}`,
+        urgency: ended ? 'buyer' : 'other',
+        title: ended ? `A ${channelNames[shop.channel]} shop needs authorization` : `${channelNames[shop.channel]} authorization ends soon`,
+        detail: ended
+          ? `${shop.name}: no order is read, and no price sent, until its seller authorizes us`
+          : `${shop.name}: until ${ends!.toISOString().slice(0, 10)}. Authorize it again before then`,
+        order: null,
+        since: null,
+        action: { kind: 'authorize-shop', shopId: shop.id },
+      });
+    }
+    return entries;
+  }
+
   private async silentShops(): Promise<TodoEntry[]> {
-    const shops = await this.database.shop.findMany({
-      where: {
-        channel: { in: ['SHOPEE', 'LAZADA'] },
-        OR: [{ lastPolledAt: null }, { lastPolledAt: { lte: this.stuckSince() } }],
-      },
-    });
+    const all = await this.database.shop.findMany({ where: { channel: { in: ['SHOPEE', 'LAZADA'] } }, include: { credential: true } });
+    const shops = [];
+    for (const shop of all) {
+      // Silent since its last poll, or, never polled, since it was authorized.
+      const since = shop.lastPolledAt ?? shop.credential?.updatedAt;
+      if (since && since > this.stuckSince()) continue;
+      // One that needs authorization has an entry of its own.
+      if (await this.marketplaces.adapterFor(shop.channel).isConnected(shop)) shops.push(shop);
+    }
     return shops.map((shop) => ({
       id: `silent:${shop.id}`,
       urgency: 'other',

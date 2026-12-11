@@ -27,10 +27,13 @@ function adminRoutes(app: INestApplication): { method: string; path: string }[] 
 }
 
 describe("the admin's session", () => {
-  it('is needed for everything but logging in and out', async () => {
+  it('is needed for everything but logging in and out, and coming back from Shopee', async () => {
     const app = await start();
     const guarded = adminRoutes(app.app).filter(
-      ({ method, path }) => !(method === 'post' && ['/admin/api/session', '/admin/api/session/end'].includes(path)),
+      ({ method, path }) =>
+        !(method === 'post' && ['/admin/api/session', '/admin/api/session/end'].includes(path)) &&
+        // Its signed state shows that an admin started it: see test/shopee.spec.ts.
+        path !== '/admin/shopee/authorized',
     );
 
     expect(guarded.length).toBeGreaterThan(20);

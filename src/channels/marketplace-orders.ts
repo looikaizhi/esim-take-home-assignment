@@ -92,6 +92,7 @@ export class MarketplacePollJob implements BackgroundJob, OnModuleInit {
   constructor(
     private readonly database: Database,
     private readonly orders: MarketplaceOrders,
+    private readonly marketplaces: Marketplaces,
     private readonly loop: BackgroundLoop,
   ) {}
 
@@ -102,6 +103,8 @@ export class MarketplacePollJob implements BackgroundJob, OnModuleInit {
   async runOnce(): Promise<void> {
     const shops = await this.database.shop.findMany({ where: { channel: { in: ['SHOPEE', 'LAZADA'] } } });
     for (const shop of shops) {
+      // One its seller has not authorized yet is on the to-do list instead.
+      if (!(await this.marketplaces.adapterFor(shop.channel).isConnected(shop))) continue;
       try {
         await this.orders.poll(shop);
       } catch (error) {
@@ -123,6 +126,7 @@ export class MarketplaceEventsJob implements BackgroundJob, OnModuleInit {
     private readonly database: Database,
     private readonly clock: Clock,
     private readonly orders: MarketplaceOrders,
+    private readonly marketplaces: Marketplaces,
     private readonly loop: BackgroundLoop,
   ) {}
 
@@ -134,6 +138,8 @@ export class MarketplaceEventsJob implements BackgroundJob, OnModuleInit {
     return processDueEvents(this.database, this.clock, this.logger, ['SHOPEE', 'LAZADA'], async (event) => {
       const { shopId, externalOrderId } = event.payload as { shopId: string; externalOrderId: string };
       const shop = await this.database.shop.findUniqueOrThrow({ where: { id: shopId } });
+      // Not now: once its seller authorizes us again, the poll reads everything changed meanwhile.
+      if (!(await this.marketplaces.adapterFor(shop.channel).isConnected(shop))) return;
       await this.orders.sync(shop, externalOrderId);
     });
   }

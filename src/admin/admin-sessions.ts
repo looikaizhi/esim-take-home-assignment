@@ -58,8 +58,21 @@ export class AdminSessions {
     return timingSafeEqual(digest(signature), digest(this.sign(ends))) && Number(ends) > this.clock.now().getTime();
   }
 
-  private sign(ends: string): string {
-    return createHmac('sha256', this.key).update(ends).digest('base64url');
+  /** Text that comes back to us through a browser, signed so that nobody can change it. */
+  seal(text: string): string {
+    return `${text}.${this.sign(`sealed:${text}`)}`;
+  }
+
+  /** The text, if it is one we sealed; otherwise null. */
+  unseal(sealed: string): string | null {
+    const cut = sealed.lastIndexOf('.');
+    const text = sealed.slice(0, cut);
+    const signature = sealed.slice(cut + 1);
+    return cut > 0 && timingSafeEqual(digest(signature), digest(this.sign(`sealed:${text}`))) ? text : null;
+  }
+
+  private sign(text: string): string {
+    return createHmac('sha256', this.key).update(text).digest('base64url');
   }
 }
 

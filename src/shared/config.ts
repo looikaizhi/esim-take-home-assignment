@@ -24,6 +24,11 @@ const variables = z.object({
   PROVIDER_BASE_URL: z.url({ protocol: /^https?$/ }),
   PROVIDER_ACCOUNT_ID: z.string().min(1),
   PROVIDER_SECRET: z.string().min(1),
+  PUBLIC_URL: z.url({ protocol: /^https?$/ }),
+  SHOPEE_BASE_URL: z.url({ protocol: /^https?$/ }),
+  SHOPEE_AUTH_URL: z.url({ protocol: /^https?$/ }),
+  SHOPEE_PARTNER_ID: z.string().regex(/^[1-9]\d*$/, 'must be a whole number').transform(Number),
+  SHOPEE_PARTNER_KEY: z.string().min(1),
   ENCRYPTION_KEY: z.base64().refine((key) => Buffer.from(key, 'base64').length === 32, 'must be 32 bytes, in base64'),
   FEE_RATE_SHOPEE: feeRate,
   FEE_RATE_LAZADA: feeRate,
@@ -43,6 +48,17 @@ export abstract class Config {
     accountId: string;
     /** Gets a token, and signs the provider's webhooks. */
     secret: string;
+  };
+  /** Where this system is reached from outside, such as https://esim.example.com: platforms call it there. */
+  abstract readonly publicUrl: string;
+  abstract readonly shopee: {
+    /** Of the API, such as https://partner.shopeemobile.com. */
+    baseUrl: string;
+    /** Where a seller authorizes us, such as https://open.shopee.com/auth. */
+    authUrl: string;
+    partnerId: number;
+    /** Signs our calls, and Shopee's pushes. */
+    partnerKey: string;
   };
   /** Each channel's fee, as a share of what the buyer paid. */
   abstract readonly feeRates: Record<Channel, Decimal>;
@@ -71,6 +87,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       baseUrl: result.data.PROVIDER_BASE_URL.replace(/\/+$/, ''),
       accountId: result.data.PROVIDER_ACCOUNT_ID,
       secret: result.data.PROVIDER_SECRET,
+    },
+    publicUrl: result.data.PUBLIC_URL.replace(/\/+$/, ''),
+    shopee: {
+      baseUrl: result.data.SHOPEE_BASE_URL.replace(/\/+$/, ''),
+      authUrl: result.data.SHOPEE_AUTH_URL,
+      partnerId: result.data.SHOPEE_PARTNER_ID,
+      partnerKey: result.data.SHOPEE_PARTNER_KEY,
     },
     feeRates: { SHOPEE: result.data.FEE_RATE_SHOPEE, LAZADA: result.data.FEE_RATE_LAZADA, WEBSITE: result.data.FEE_RATE_WEBSITE },
     encryption: { key: result.data.ENCRYPTION_KEY, version: result.data.ENCRYPTION_KEY_VERSION },

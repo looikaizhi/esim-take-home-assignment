@@ -216,6 +216,17 @@ function Remedies({ entry, reload }: { entry: TodoEntry; reload: () => Promise<v
             </ActionButton>
           </>
         );
+      case 'authorize-shop':
+        return (
+          <ActionButton
+            type="primary"
+            onAct={async () => {
+              location.href = (await post<{ url: string }>(`shops/${action.shopId}/authorize`)).url;
+            }}
+          >
+            Authorize…
+          </ActionButton>
+        );
       case 'poll-shop':
         return (
           <ActionButton type="primary" onAct={() => act(() => post(`shops/${action.shopId}/poll`), 'It answers again')}>

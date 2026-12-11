@@ -223,4 +223,6 @@ export type TodoAction =
   | { kind: 'price'; listingId: string; approve: { variationId: string; priceMyr: string } | null; publish: string | null; options: { variationId: string; sku: string; priceMyr: string }[] }
   | { kind: 'sync-products' }
   | { kind: 'retry-event'; eventId: string }
-  | { kind: 'poll-shop'; shopId: string };
+  | { kind: 'poll-shop'; shopId: string }
+  /** Go to the shop's platform to authorize us: it gives the address. */
+  | { kind: 'authorize-shop'; shopId: string };
