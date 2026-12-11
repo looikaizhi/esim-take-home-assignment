@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Pricing } from '../pricing/target-price.js';
+import type { Channel } from '../generated/prisma/enums.js';
 import { Decimal } from './money.js';
 
 const positiveNumber = z
@@ -7,6 +8,11 @@ const positiveNumber = z
   .regex(/^\d+(\.\d+)?$/, 'must be a number such as 4.00')
   .transform((text) => new Decimal(text))
   .refine((value) => value.gt(0), 'must be more than 0');
+
+const feeRate = z
+  .string()
+  .regex(/^0(\.\d+)?$/, 'must be a rate from 0 to below 1, such as 0.18')
+  .transform((text) => new Decimal(text));
 
 const variables = z.object({
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must start with postgresql://'),
@@ -18,6 +24,9 @@ const variables = z.object({
   PROVIDER_ACCOUNT_ID: z.string().min(1),
   PROVIDER_SECRET: z.string().min(1),
   ENCRYPTION_KEY: z.base64().refine((key) => Buffer.from(key, 'base64').length === 32, 'must be 32 bytes, in base64'),
+  FEE_RATE_SHOPEE: feeRate,
+  FEE_RATE_LAZADA: feeRate,
+  FEE_RATE_WEBSITE: feeRate,
   ENCRYPTION_KEY_VERSION: z.string().regex(/^[1-9]\d*$/, 'must be a whole number from 1').transform(Number),
 });
 
@@ -33,6 +42,8 @@ export abstract class Config {
     /** Gets a token, and signs the provider's webhooks. */
     secret: string;
   };
+  /** Each channel's fee, as a share of what the buyer paid. */
+  abstract readonly feeRates: Record<Channel, Decimal>;
   /** Encrypts buyer details and shop tokens. */
   abstract readonly encryption: { key: string; version: number };
 }
@@ -58,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       accountId: result.data.PROVIDER_ACCOUNT_ID,
       secret: result.data.PROVIDER_SECRET,
     },
+    feeRates: { SHOPEE: result.data.FEE_RATE_SHOPEE, LAZADA: result.data.FEE_RATE_LAZADA, WEBSITE: result.data.FEE_RATE_WEBSITE },
     encryption: { key: result.data.ENCRYPTION_KEY, version: result.data.ENCRYPTION_KEY_VERSION },
   };
 }

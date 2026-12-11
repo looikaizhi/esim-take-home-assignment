@@ -27,6 +27,11 @@ describe('the provider client', () => {
     expect(new Set(products.map((p) => p.productCode)).size).toBe(570);
   });
 
+  it('fails, rather than give part of the list, when a page cannot be read', async () => {
+    fake.failProductPage(4);
+    await expect(client.listProducts()).rejects.toThrow();
+  });
+
   it('gets one token and uses it for every call', async () => {
     await client.createOrder(order('k1'));
     await client.createOrder(order('k2'));

@@ -1,4 +1,5 @@
-import type { Channel, Shop } from '../generated/prisma/client.js';
+import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
+import type { Decimal } from '../shared/money.js';
 import type { ChannelOrder } from '../orders/channel-order.js';
 
 /** What we need from Shopee or Lazada, in our own words. Their field names stay behind it. */
@@ -10,6 +11,15 @@ export interface MarketplaceAdapter {
   /** Sends the buyer a card through the platform chat. */
   sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void>;
   markShipped(shop: Shop, externalOrderId: string): Promise<void>;
+  /** Every price of one listing in one call, so that a half-done change cannot break a limit. */
+  pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void>;
+  pushStock(shop: Shop, variation: { sku: string; externalSkuId: string | null }, inStock: boolean): Promise<void>;
+}
+
+export interface VariationPrice {
+  sku: string;
+  externalSkuId: string | null;
+  priceMyr: Decimal;
 }
 
 /** A card as the buyer is told about it. */

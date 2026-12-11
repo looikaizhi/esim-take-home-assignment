@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import type { Channel, Shop } from '../generated/prisma/client.js';
+import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
 import type { ChannelOrder } from '../orders/channel-order.js';
 import { chatMessage } from './chat-message.js';
-import { Marketplaces, type DeliverableCard, type MarketplaceAdapter } from './marketplace.js';
+import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type VariationPrice } from './marketplace.js';
 
 /**
  * Shopee or Lazada, in memory, until their clients are written: as agreed in the design, orders
@@ -13,6 +13,8 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
   readonly polls: { shopCode: string; from: Date; to: Date }[] = [];
   readonly messages: { shopCode: string; externalOrderId: string; text: string }[] = [];
   readonly shipped: { shopCode: string; externalOrderId: string }[] = [];
+  readonly pricePushes: { shopCode: string; listingCode: string; prices: [string, string][] }[] = [];
+  readonly stockPushes: { shopCode: string; sku: string; inStock: boolean }[] = [];
 
   /** The platform now holds this version of the order, last changed at updatedAt. */
   put(shop: Shop, order: ChannelOrder, updatedAt: Date): void {
@@ -32,6 +34,18 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
 
   async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {
     this.messages.push({ shopCode: shop.code, externalOrderId, text: chatMessage(card) });
+  }
+
+  async pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void> {
+    this.pricePushes.push({
+      shopCode: shop.code,
+      listingCode: listing.code,
+      prices: prices.map((p): [string, string] => [p.sku, p.priceMyr.toFixed(2)]),
+    });
+  }
+
+  async pushStock(shop: Shop, variation: { sku: string }, inStock: boolean): Promise<void> {
+    this.stockPushes.push({ shopCode: shop.code, sku: variation.sku, inStock });
   }
 
   async markShipped(shop: Shop, externalOrderId: string): Promise<void> {

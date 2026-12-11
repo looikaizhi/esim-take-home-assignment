@@ -42,6 +42,8 @@ export interface FakeProvider {
   expireToken(code?: '2003' | '2004'): void;
   /** Token requests answer this late. */
   slowTokens(ms: number): void;
+  /** This page of the product list answers with a server error. */
+  failProductPage(pageNum: number): void;
   /** Changes an order's status and sends the order-status webhook. */
   setOrderStatus(iccid: string, status: string): Promise<void>;
   /** Waits for every webhook sent or still to be sent. */
@@ -75,6 +77,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
   let token: string | null = null;
   let staleToken: { value: string; code: string } | null = null;
   let tokenDelayMs = 0;
+  let failingPage: number | null = null;
 
   const ok = (data: unknown = {}) => ({ code: '0000', msg: 'success', data });
   const refuse = (subCode: string) => ({ code: '5000', msg: 'Business processing failed', subCode });
@@ -192,6 +195,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
         const pageNum = Number(body.pageNum);
         const pageSize = Number(body.pageSize);
         if (!(pageNum >= 1) || !(pageSize >= 1 && pageSize <= 100)) return reply({ code: '1004', msg: 'Pagination error' });
+        if (pageNum === failingPage) return reply({ httpStatus: 500 });
         stats.productPages++;
         const list = catalogue.slice((pageNum - 1) * pageSize, pageNum * pageSize);
         return reply(ok({ total: catalogue.length, list }));
@@ -260,6 +264,9 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     expireToken: (code = '2003') => {
       if (token) staleToken = { value: token, code };
       token = null;
+    },
+    failProductPage: (pageNum) => {
+      failingPage = pageNum;
     },
     slowTokens: (ms) => {
       tokenDelayMs = ms;

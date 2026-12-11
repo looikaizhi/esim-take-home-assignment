@@ -43,6 +43,7 @@ export async function startApp({
         pricing: testPricing,
         provider: { baseUrl: 'http://127.0.0.1:1/openapi', accountId: 'TEST', secret: providerSecret },
         encryption: testEncryption,
+        feeRates: { SHOPEE: new Decimal('0.18'), LAZADA: new Decimal('0.08'), WEBSITE: new Decimal('0.03') },
       }),],
   })
     .overrideProvider(Clock)

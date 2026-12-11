@@ -35,6 +35,8 @@ The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by def
 
 Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Until the Shopee and Lazada clients are written, both run through an in-memory stand-in, which holds no orders outside the tests.
 
+Prices are the provider's cost × `PRICE_MARKUP` × `USD_TO_MYR` unless an admin sets one, and are published one listing at a time. A cost change that moves a price by more than 20% waits for an admin, a listing whose prices would break Shopee's 7× stops publishing, and a price that falls below cost after the channel's fee (`FEE_RATE_*`) is flagged. A product the provider stops selling goes out of stock everywhere, its listing kept. The product list is read once a day, every page before anything changes.
+
 Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after the order was placed; their region, and whether they bought from the shop before, stay. Logs carry ids only.
 
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).

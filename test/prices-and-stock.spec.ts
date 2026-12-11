@@ -1,0 +1,303 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProductSync } from '../src/catalog/product-sync.js';
+import { PricePublishJob } from '../src/pricing/price-publish-job.js';
+import { PriceRefused, PricingAdmin } from '../src/pricing/pricing-admin.js';
+import { PricingIssues } from '../src/pricing/pricing-issues.js';
+import { Decimal } from '../src/shared/money.js';
+import { catalogueOf, seedProducts, shortTrip } from './support/catalogue.js';
+import { useTestDatabase } from './support/database.js';
+import { FakeProvider } from './support/fake-provider.js';
+import { MINUTE, startFlow } from './support/flow.js';
+import { assertInvariants } from './support/invariants.js';
+
+const db = useTestDatabase();
+let provider: FakeProvider;
+const LISTING = 'CN-DAY-1-3GB-01-03D'; // Shopee and Lazada; the website's is CN-DAY
+
+beforeEach(async () => {
+  provider = new FakeProvider();
+  await seedProducts(db, Object.values(shortTrip));
+  provider.products = await catalogueOf(db);
+});
+afterEach(() => assertInvariants(db, provider));
+
+async function start() {
+  const app = await startFlow(provider);
+  return {
+    ...app,
+    /** A minute later: the job publishes at most once a minute. */
+    publish: () => {
+      app.clock.advance(MINUTE);
+      return app.app.get(PricePublishJob).runOnce();
+    },
+    syncProducts: () => app.app.get(ProductSync).run(),
+    pricing: app.app.get(PricingAdmin),
+    issues: () => app.app.get(PricingIssues).list(),
+    shopee: app.marketplace('SHOPEE'),
+    lazada: app.marketplace('LAZADA'),
+  };
+}
+
+/** The provider's list from now on: these costs changed, these products gone. */
+function providerSells(costs: Record<string, string>, gone: string[] = []) {
+  provider.products = provider.products
+    .filter((p) => !gone.includes(p.productCode))
+    .map((p) => (costs[p.productCode] ? { ...p, netPriceUsd: new Decimal(costs[p.productCode]!) } : p));
+}
+
+const variation = (sku: string) => db.listingVariation.findUniqueOrThrow({ where: { sku } });
+const published = async (...skus: string[]) =>
+  Promise.all(skus.map(async (sku) => (await variation(sku)).publishedPriceMyr?.toFixed(2) ?? null));
+const pushes = (marketplace: { pricePushes: { shopCode: string; listingCode: string; prices: [string, string][] }[] }, shopCode: string) =>
+  marketplace.pricePushes.filter((p) => p.shopCode === shopCode);
+
+describe('prices', () => {
+  it('are published as cost x 1.5 x 4.00, one call per listing, and recorded once the platform takes them', async () => {
+    const app = await start();
+    expect(await published('SP1-CN-DAY-1GB-01D')).toEqual([null]); // never sent
+
+    await app.publish();
+    await app.publish(); // nothing left to send
+
+    expect(pushes(app.shopee, 'SP1')).toEqual([
+      {
+        shopCode: 'SP1',
+        listingCode: LISTING,
+        prices: [
+          ['SP1-CN-DAY-1GB-01D', '6.60'],
+          ['SP1-CN-DAY-1GB-02D', '9.84'],
+          ['SP1-CN-DAY-1GB-03D', '14.88'],
+          ['SP1-CN-DAY-3GB-03D', '29.64'],
+        ],
+      },
+    ]);
+    expect(pushes(app.lazada, 'LZ1')).toHaveLength(1);
+    expect(await published('SP1-CN-DAY-1GB-01D', 'SP2-CN-DAY-3GB-03D', 'LZ1-CN-DAY-1GB-02D', 'WEB-CN-DAY-1GB-03D')).toEqual([
+      '6.60',
+      '29.64',
+      '9.84',
+      '14.88',
+    ]);
+  });
+
+  it('show why a push failed, and are sent again until the platform takes them', async () => {
+    const app = await start();
+    const push = app.shopee.pushPrices.bind(app.shopee);
+    vi.spyOn(app.shopee, 'pushPrices').mockImplementation(async (shop, listing, prices) => {
+      if (shop.code === 'SP1' && vi.mocked(app.shopee.pushPrices).mock.calls.length <= 2) throw new Error('Rate limited');
+      return push(shop, listing, prices);
+    });
+
+    await app.publish();
+    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ publishedPriceMyr: null, pushError: 'Price: Rate limited' });
+    await app.publish();
+
+    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ pushError: null });
+    expect(await published('SP1-CN-DAY-1GB-01D')).toEqual(['6.60']);
+  });
+
+  it('follow a cost change of up to 20% by themselves, and wait for an admin beyond that', async () => {
+    const app = await start();
+    await app.publish();
+    providerSells({ [shortTrip.oneGb1Day]: '1.32', [shortTrip.oneGb2Days]: '2.10' }); // RM 7.92 (+20.00%), RM 12.60 (+28.05%)
+
+    await app.syncProducts();
+    await app.publish();
+
+    expect(pushes(app.shopee, 'SP1').at(-1)!.prices.slice(0, 2)).toEqual([
+      ['SP1-CN-DAY-1GB-01D', '7.92'],
+      ['SP1-CN-DAY-1GB-02D', '9.84'], // the old price stays
+    ]);
+    expect((await app.issues()).filter((i) => i.kind === 'needs-approval').map((i) => [i.sku, i.detail])).toEqual([
+      ['LZ1-CN-DAY-1GB-02D', 'RM 9.84 → RM 12.60 (+28.05%)'],
+      ['SP1-CN-DAY-1GB-02D', 'RM 9.84 → RM 12.60 (+28.05%)'],
+      ['SP2-CN-DAY-1GB-02D', 'RM 9.84 → RM 12.60 (+28.05%)'],
+      ['WEB-CN-DAY-1GB-02D', 'RM 9.84 → RM 12.60 (+28.05%)'],
+    ]);
+
+    await app.pricing.approve((await variation('SP1-CN-DAY-1GB-02D')).id);
+
+    expect(await published('SP1-CN-DAY-1GB-02D', 'SP2-CN-DAY-1GB-02D')).toEqual(['12.60', '9.84']);
+
+    providerSells({ [shortTrip.oneGb1Day]: '1.59' }); // RM 9.54: +20.45% on RM 7.92
+    await app.syncProducts();
+    await app.publish();
+    expect(await published('SP1-CN-DAY-1GB-01D')).toEqual(['7.92']);
+  });
+
+  it('tell the admin when an approved price could not be sent, so that it can be approved again', async () => {
+    const app = await start();
+    await app.publish();
+    providerSells({ [shortTrip.oneGb2Days]: '2.10' });
+    await app.syncProducts();
+    await app.publish();
+    vi.spyOn(app.shopee, 'pushPrices').mockRejectedValueOnce(new Error('Rate limited'));
+
+    await expect(app.pricing.approve((await variation('SP1-CN-DAY-1GB-02D')).id)).rejects.toThrow('Rate limited');
+    expect(await published('SP1-CN-DAY-1GB-02D')).toEqual(['9.84']);
+  });
+
+  it('go to the default at once when an admin clears their own price', async () => {
+    const app = await start();
+    await app.publish();
+    const id = (await variation('SP1-CN-DAY-1GB-03D')).id;
+    await app.pricing.setOverride(id, '16.00');
+    providerSells({ [shortTrip.oneGb3Days]: '3.50' }); // RM 21.00
+    await app.syncProducts();
+
+    await app.pricing.setOverride(id, null);
+
+    expect(await published('SP1-CN-DAY-1GB-03D')).toEqual(['21.00']);
+  });
+
+  it("set by an admin are published at once, on that channel only, and do not follow the cost", async () => {
+    const app = await start();
+    await app.publish();
+
+    await app.pricing.setOverride((await variation('SP1-CN-DAY-1GB-03D')).id, '16.00');
+
+    expect(pushes(app.shopee, 'SP1')).toHaveLength(2);
+    expect(await published('SP1-CN-DAY-1GB-03D', 'SP2-CN-DAY-1GB-03D', 'WEB-CN-DAY-1GB-03D')).toEqual(['16.00', '14.88', '14.88']);
+
+    providerSells({ [shortTrip.oneGb3Days]: '4.00' }); // RM 24.00
+    await app.syncProducts();
+    await app.publish();
+    expect(await published('SP1-CN-DAY-1GB-03D')).toEqual(['16.00']);
+    const issues = (await app.issues()).filter((i) => i.sku === 'SP1-CN-DAY-1GB-03D');
+    // Not waiting for approval; but RM 16.00 less 18% is now below the cost of RM 16.00.
+    expect(issues.map((i) => [i.kind, i.detail])).toEqual([['below-cost', 'RM 13.12 after the fee, cost RM 16.00']]);
+  });
+
+  it("set by an admin are refused when they would break Shopee's 7x: exactly 7.00x passes", async () => {
+    const app = await start();
+    await app.publish();
+    const threeGb = (await variation('SP1-CN-DAY-3GB-03D')).id;
+
+    // The listing's lowest price is RM 6.60, and 6.60 x 7 = 46.20.
+    await expect(app.pricing.setOverride(threeGb, '46.21')).rejects.toThrow(PriceRefused);
+    await expect(app.pricing.setOverride(threeGb, '46.21')).rejects.toThrow('more than 7 × its lowest, RM 6.60');
+    expect(await published('SP1-CN-DAY-3GB-03D')).toEqual(['29.64']);
+    await app.pricing.setOverride(threeGb, '46.20');
+
+    expect(await published('SP1-CN-DAY-3GB-03D')).toEqual(['46.20']);
+    await expect(app.pricing.setOverride(threeGb, '46.205')).rejects.toThrow('more than 2 decimal places');
+  });
+
+  it('stop for a whole listing when a cost change would break 7x, and the admin is told', async () => {
+    const app = await start();
+    await app.publish();
+    await app.pricing.setOverride((await variation('SP1-CN-DAY-3GB-03D')).id, '44.00');
+    // RM 5.70: 44.00 / 5.70 is 7.72. And a change of its own elsewhere in the listing: RM 10.20, +3.66%.
+    providerSells({ [shortTrip.oneGb1Day]: '0.95', [shortTrip.oneGb2Days]: '1.70' });
+
+    await app.syncProducts();
+    await app.publish();
+
+    expect(await published('SP1-CN-DAY-1GB-01D', 'SP1-CN-DAY-1GB-02D', 'SP2-CN-DAY-1GB-01D')).toEqual(['6.60', '9.84', '5.70']);
+    expect((await app.issues()).filter((i) => i.kind === 'paused')).toEqual([
+      {
+        kind: 'paused',
+        shopCode: 'SP1',
+        listingCode: LISTING,
+        sku: null,
+        detail: 'Shopee listing CN-DAY-1-3GB-01-03D: its highest price, RM 44.00, is more than 7 × its lowest, RM 5.70',
+      },
+    ]);
+  });
+
+  it('are flagged when what is left after the channel fee is below the cost', async () => {
+    const app = await start();
+    await app.publish();
+
+    // RM 4.50 less Shopee's 18% is RM 3.69, below the cost of USD 1.10 x 4.00 = RM 4.40.
+    await app.pricing.setOverride((await variation('SP1-CN-DAY-1GB-01D')).id, '4.50');
+
+    expect((await app.issues()).filter((i) => i.kind === 'below-cost')).toEqual([
+      { kind: 'below-cost', shopCode: 'SP1', listingCode: LISTING, sku: 'SP1-CN-DAY-1GB-01D', detail: 'RM 3.69 after the fee, cost RM 4.40' },
+    ]);
+  });
+});
+
+describe('stock', () => {
+  const inStock = async (...skus: string[]) => Promise.all(skus.map(async (sku) => (await variation(sku)).publishedInStock));
+  const skus = ['SP1-CN-DAY-1GB-02D', 'SP2-CN-DAY-1GB-02D', 'LZ1-CN-DAY-1GB-02D', 'WEB-CN-DAY-1GB-02D'];
+
+  it('goes to 0 on every channel when the provider stops selling a product, and comes back with it', async () => {
+    const app = await start();
+    await app.publish();
+
+    providerSells({}, [shortTrip.oneGb2Days]);
+    await app.syncProducts();
+    await app.publish();
+    expect(await inStock(...skus)).toEqual([false, false, false, false]);
+    expect(app.shopee.stockPushes).toEqual([
+      { shopCode: 'SP1', sku: 'SP1-CN-DAY-1GB-02D', inStock: false },
+      { shopCode: 'SP2', sku: 'SP2-CN-DAY-1GB-02D', inStock: false },
+    ]);
+    expect(await db.listingVariation.count({ where: { sku: { in: skus } } })).toBe(4); // still listed
+
+    provider.products = await catalogueOf(db);
+    await app.syncProducts();
+    await app.publish();
+    expect(await inStock(...skus)).toEqual([true, true, true, true]);
+  });
+
+  it('is left alone when a page of the product list cannot be read', async () => {
+    const app = await start();
+    await app.publish();
+    providerSells({}, [shortTrip.oneGb2Days]);
+    provider.productListError = new Error('Page 4 of the product list failed');
+
+    await expect(app.syncProducts()).rejects.toThrow('Page 4');
+    await app.publish();
+
+    expect(await db.providerProduct.count({ where: { active: false } })).toBe(0);
+    expect(await inStock(...skus)).toEqual([true, true, true, true]);
+    expect(app.shopee.stockPushes).toEqual([]);
+  });
+
+  it('is left alone when the provider lists no product at all', async () => {
+    const app = await start();
+    provider.products = [];
+
+    await expect(app.syncProducts()).rejects.toThrow('The provider listed no product');
+
+    expect(await db.providerProduct.count({ where: { active: false } })).toBe(0);
+  });
+
+  it('keeps a SKU when the provider replaces its product with an equal one', async () => {
+    const app = await start();
+    await app.publish();
+    const old = provider.products.find((p) => p.productCode === shortTrip.oneGb2Days)!;
+    provider.products = [
+      ...provider.products.filter((p) => p !== old),
+      { ...old, productCode: 'NEW-CN-1GB-2D', netPriceUsd: new Decimal('1.70') }, // RM 10.20, +3.7%
+    ];
+
+    await app.syncProducts();
+    await app.publish();
+
+    expect(await variation('SP1-CN-DAY-1GB-02D')).toMatchObject({ productCode: 'NEW-CN-1GB-2D', publishedInStock: true });
+    expect(await published('SP1-CN-DAY-1GB-02D', 'WEB-CN-DAY-1GB-02D')).toEqual(['10.20', '10.20']);
+    expect(await db.listingVariation.count({ where: { listing: { shop: { code: 'SP1' } } } })).toBe(4);
+
+    // The old product comes back: its option is sold already.
+    provider.products.push(old);
+    await app.syncProducts();
+    expect(await variation('SP1-CN-DAY-1GB-02D')).toMatchObject({ productCode: 'NEW-CN-1GB-2D' });
+  });
+
+  it('lists a new product even when its listing is paused, so that other shops get it too', async () => {
+    const app = await start();
+    await app.publish();
+    await app.pricing.setOverride((await variation('SP1-CN-DAY-3GB-03D')).id, '46.20'); // exactly 7 x RM 6.60
+    const [twoGb] = (await catalogueOf(db)).filter((p) => p.productCode === shortTrip.oneGb1Day);
+    provider.products.push({ ...twoGb!, productCode: 'NEW-CN-2GB-1D', quotaGb: 2, netPriceUsd: new Decimal('1.00') }); // RM 6.00
+
+    await app.syncProducts();
+    await app.publish();
+
+    expect(await db.listingVariation.count({ where: { productCode: 'NEW-CN-2GB-1D' } })).toBe(4);
+    expect((await app.issues()).filter((i) => i.kind === 'paused').map((i) => i.shopCode)).toEqual(['SP1']);
+  });
+});

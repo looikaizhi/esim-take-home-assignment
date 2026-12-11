@@ -7,14 +7,18 @@ import { readShopListings } from './shop-listings.js';
 
 interface Draft {
   listingId?: string;
-  options: PricedOption[]; // the options it has, and those it gains
+  options: (PricedOption & { variationId?: string; productActive?: boolean })[]; // it has, and it gains
   added: { product: ProviderProduct; option: PricedOption & { sku: string } }[];
+  /** Options whose product the provider replaced with an equal one: the SKU stays. */
+  replaced: { variationId: string; productCode: string }[];
 }
 
 /**
  * Lists every active product the shop does not list yet, by the channel's rules. A listing that
- * exists only gains options: its code, title and options stay as they are. Throws, saving nothing,
- * when anything breaks a rule or a limit. Run it in a transaction, which a throw then rolls back, so
+ * exists only gains options: its code, title and options stay as they are. A product equal to one
+ * the provider no longer sells takes over its option, under the same SKU. Throws, saving nothing,
+ * when anything breaks a rule or a limit; with checkPrices false, the price limit is left to the
+ * price publisher, which stops just that listing. Run it in a transaction, which a throw then rolls back, so
  * that several shops are saved together or not at all.
  */
 export async function syncListings(
@@ -22,6 +26,7 @@ export async function syncListings(
   shopCode: string,
   rules: ChannelRules,
   pricing: Pricing,
+  { checkPrices }: { checkPrices: boolean } = { checkPrices: true },
 ): Promise<void> {
   const shop = await db.shop.findUniqueOrThrow({ where: { code: shopCode } });
   const existing = await readShopListings(db, shop.id);
@@ -34,11 +39,14 @@ export async function syncListings(
       {
         listingId: listing.id,
         options: listing.variations.map((v) => ({
+          variationId: v.id,
+          productActive: v.product.active,
           dataOption: v.dataOption,
           daysOption: v.daysOption,
           priceMyr: targetPriceMyr(v.product.netPriceUsd, v.priceOverrideMyr, pricing),
         })),
         added: [],
+        replaced: [],
       },
     ]),
   );
@@ -61,21 +69,41 @@ export async function syncListings(
       daysOption: product.usageDays,
       priceMyr: targetPriceMyr(product.netPriceUsd, null, pricing),
     };
-    const draft = drafts.get(code) ?? { options: [], added: [] };
+    const draft = drafts.get(code) ?? { options: [], added: [], replaced: [] };
+    const retired = draft.options.find(
+      (o) => o.variationId && o.productActive === false && o.dataOption === option.dataOption && o.daysOption === option.daysOption,
+    );
+    const sold = draft.options.find(
+      (o) => o.variationId && o.productActive && o.dataOption === option.dataOption && o.daysOption === option.daysOption,
+    );
+    if (sold) continue; // another product sells this option already, under its SKU
+    if (retired) {
+      retired.productActive = true;
+      retired.priceMyr = option.priceMyr;
+      draft.replaced.push({ variationId: retired.variationId!, productCode: product.productCode });
+      drafts.set(code, draft);
+      continue;
+    }
     draft.options.push(option);
     draft.added.push({ product, option });
     drafts.set(code, draft);
   }
 
-  const growing = [...drafts].filter(([, draft]) => draft.added.length > 0);
+  const growing = [...drafts].filter(([, draft]) => draft.added.length > 0 || draft.replaced.length > 0);
   for (const [code, draft] of growing) {
-    problems.push(...checkListing(channelNames[shop.channel], rules, code, draft.options));
+    const limits = checkPrices ? rules : { ...rules, maxPriceRatio: null };
+    problems.push(...checkListing(channelNames[shop.channel], limits, code, draft.options));
   }
   if (problems.length > 0) {
     throw new Error(`Listings of shop ${shop.code} were not saved:\n  ${problems.join('\n  ')}`);
   }
 
-  for (const [code, draft] of growing) {
+  for (const [, draft] of growing) {
+    for (const { variationId, productCode } of draft.replaced) {
+      await db.listingVariation.update({ where: { id: variationId }, data: { productCode } });
+    }
+  }
+  for (const [code, draft] of growing.filter(([, d]) => d.added.length > 0)) {
     const listingId =
       draft.listingId ??
       (

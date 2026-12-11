@@ -7,6 +7,7 @@ import {
   type FoundOrder,
   type TerminateResult,
 } from '../../src/provider/provider-gateway.js';
+import type { ProviderProductData } from '../../src/provider/product-list.js';
 
 export const providerSecret = 'test-provider-secret';
 
@@ -53,8 +54,13 @@ export class FakeProvider extends ProviderGateway {
     return 'done';
   }
 
-  async listProducts(): Promise<never> {
-    throw new Error('Business tests read products from data/provider-products.json');
+  /** What the product list gives, or the error reading it ends with. */
+  products: ProviderProductData[] = [];
+  productListError: Error | null = null;
+
+  async listProducts(): Promise<ProviderProductData[]> {
+    if (this.productListError) throw this.productListError;
+    return this.products;
   }
 
   accept(input: CreateOrderInput): CreateOrderResult {
