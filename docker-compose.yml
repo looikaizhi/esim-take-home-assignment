@@ -1,0 +1,22 @@
+name: esim
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: esim
+      POSTGRES_PASSWORD: esim
+      POSTGRES_DB: esim
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while the image is initialising, only the socket answers.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "esim"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

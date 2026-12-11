@@ -1,0 +1,13 @@
+# Local working notes, matt-pocock skills and tickets
+docs-matt/
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+src/generated/
+
+# Secrets
+.env
+.env.*
+!.env.example

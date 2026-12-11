@@ -1,0 +1,313 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Channel {
+  WEBSITE
+  SHOPEE
+  LAZADA
+}
+
+enum CredentialStatus {
+  ACTIVE
+  NEEDS_REAUTH
+}
+
+enum ProductType {
+  DAILY_PACK
+  DATA_PACK
+}
+
+enum UnitStatus {
+  QUEUED     // waiting to be bought
+  PURCHASING // the provider has been called, no final answer yet
+  ISSUED     // bought, not delivered
+  DELIVERED
+  FAILED     // could not be bought, an admin must decide
+  CANCELLED  // refunded before it was bought: no cost
+  REFUNDED   // refunded after it was bought
+}
+
+enum AttemptStatus {
+  PENDING
+  SUBMITTED
+  ISSUED
+  FAILED
+  CANCELLED
+  EXTRA     // bought, but its card already had another eSIM or no longer needs one
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum EntrySource {
+  CHANNEL
+  PROVIDER_COST
+  PROVIDER_CREDIT
+}
+
+enum EventSource {
+  PROVIDER
+  SHOPEE
+  LAZADA
+}
+
+// ---------- Shops and catalogue ----------
+
+model Shop {
+  id             String          @id @default(cuid())
+  code           String          @unique // WEB, SP1, SP2, LZ1
+  channel        Channel
+  name           String
+  externalShopId String?
+  lastPolledAt   DateTime?
+  credential     ShopCredential?
+  listings       Listing[]
+  orders         Order[]
+
+  @@unique([channel, externalShopId])
+}
+
+model ShopCredential {
+  shopId           String           @id
+  shop             Shop             @relation(fields: [shopId], references: [id])
+  accessTokenEnc   String
+  refreshTokenEnc  String
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  authExpiresAt    DateTime?
+  keyVersion       Int
+  status           CredentialStatus @default(ACTIVE)
+  updatedAt        DateTime         @updatedAt
+}
+
+model ProviderProduct {
+  productCode  String             @id
+  name         String
+  productType  ProductType
+  destination  String // CN, TH, SG, VN, HK-MO
+  quotaGb      Int? // per day or in total; null = unlimited
+  usageDays    Int
+  validityDays Int
+  netPriceUsd  Decimal            @db.Decimal(12, 2)
+  active       Boolean            @default(true)
+  raw          Json
+  variations   ListingVariation[]
+}
+
+model Listing {
+  id             String             @id @default(cuid())
+  shopId         String
+  shop           Shop               @relation(fields: [shopId], references: [id])
+  code           String
+  title          String
+  externalItemId String?
+  variations     ListingVariation[]
+
+  @@unique([shopId, code])
+}
+
+model ListingVariation {
+  id                String          @id @default(cuid())
+  listingId         String
+  listing           Listing         @relation(fields: [listingId], references: [id])
+  sku               String          @unique
+  dataOption        String
+  daysOption        Int
+  productCode       String
+  product           ProviderProduct @relation(fields: [productCode], references: [productCode])
+  externalSkuId     String?
+  priceOverrideMyr  Decimal?        @db.Decimal(12, 2)
+  publishedPriceMyr Decimal?        @db.Decimal(12, 2) // what buyers see now
+  publishedInStock  Boolean         @default(true)
+  pushError         String?
+  orderItems        OrderItem[]
+
+  @@unique([listingId, dataOption, daysOption])
+  @@unique([listingId, productCode])
+}
+
+// ---------- Orders and cards ----------
+
+model Order {
+  id              String         @id @default(cuid())
+  shopId          String
+  shop            Shop           @relation(fields: [shopId], references: [id])
+  externalOrderId String
+  channelStatus   String
+  placedAt        DateTime
+  paidAt          DateTime?
+  cancelledAt     DateTime?
+  shippedAt       DateTime?
+  settledAt       DateTime? // the channel has reported all of its money
+  buyerPaidMyr    Decimal?       @db.Decimal(12, 2)
+  buyerRegion     String?
+  isRepeatBuyer   Boolean        @default(false)
+  pageToken       String?        @unique // website only: opens the buyer's order page
+  reviewNote      String? // something an admin must look at
+  items           OrderItem[]
+  buyerPii        OrderBuyerPii?
+  refundCases     RefundCase[]
+  financeEntries  FinanceEntry[]
+
+  @@unique([shopId, externalOrderId])
+  @@index([placedAt])
+}
+
+model OrderBuyerPii {
+  orderId     String   @id
+  order       Order    @relation(fields: [orderId], references: [id])
+  buyerIdHash String? // keyed hash, finds repeat buyers
+  buyerIdEnc  String?
+  nameEnc     String?
+  phoneEnc    String?
+  emailEnc    String?
+  keyVersion  Int
+  purgeAfter  DateTime
+
+  @@index([buyerIdHash])
+  @@index([purgeAfter])
+}
+
+model OrderItem {
+  id                 String            @id @default(cuid())
+  orderId            String
+  order              Order             @relation(fields: [orderId], references: [id])
+  externalItemId     String
+  sellerSku          String
+  listingVariationId String? // null = unknown SKU
+  listingVariation   ListingVariation? @relation(fields: [listingVariationId], references: [id])
+  productCode        String? // snapshot of what was sold
+  unitPriceMyr       Decimal           @db.Decimal(12, 2)
+  quantity           Int
+  units              EsimUnit[]
+
+  @@unique([orderId, externalItemId])
+}
+
+model EsimUnit {
+  id                    String          @id @default(cuid())
+  orderItemId           String
+  orderItem             OrderItem       @relation(fields: [orderItemId], references: [id])
+  seq                   Int
+  status                UnitStatus      @default(QUEUED)
+  iccid                 String?         @unique
+  lpa                   String? // QR code content
+  imsi                  String?
+  msisdn                String?
+  latestActivationAt    DateTime?
+  providerOrderStatus   String?
+  providerOrderStatusAt DateTime? // older notices are ignored
+  profileState          String?
+  profileStateAt        DateTime?
+  issuedAt              DateTime?
+  deliveryStartedAt     DateTime?
+  deliveredAt           DateTime?
+  terminatedAt          DateTime?
+  terminateError        String?
+  attempts              ProviderOrder[]
+  refundItems           RefundItem[]
+  financeEntries        FinanceEntry[]
+
+  @@unique([orderItemId, seq])
+  @@index([status])
+}
+
+model ProviderOrder {
+  id              String        @id @default(cuid())
+  esimUnitId      String
+  esimUnit        EsimUnit      @relation(fields: [esimUnitId], references: [id])
+  activeUnitId    String?       @unique // = esimUnitId while this attempt counts; null once it does not
+  attemptNo       Int
+  idempotencyKey  String        @unique @default(uuid())
+  channelOrderNo  String        @unique
+  providerOrderNo String?       @unique
+  productCode     String
+  netPriceUsd     Decimal       @db.Decimal(12, 2)
+  fxRate          Decimal       @db.Decimal(12, 6)
+  status          AttemptStatus @default(PENDING)
+  outcomeUnknown  Boolean       @default(false) // a call with this key once ended without an answer
+  failureCode     String?
+  tries           Int           @default(0)
+  nextRunAt       DateTime? // null = nothing to do, or waiting for an admin
+  createdAt       DateTime      @default(now())
+
+  @@unique([esimUnitId, attemptNo])
+  @@index([status, nextRunAt])
+}
+
+// ---------- Refunds ----------
+
+model RefundCase {
+  id               String       @id @default(cuid())
+  orderId          String
+  order            Order        @relation(fields: [orderId], references: [id])
+  externalRefundId String // platform refund id, the website's request id, or CANCEL
+  status           RefundStatus @default(REQUESTED)
+  reason           String?
+  buyerRefundMyr   Decimal?     @db.Decimal(12, 2) // total, as the channel reports it
+  requestedAt      DateTime
+  decidedAt        DateTime?
+  items            RefundItem[]
+
+  @@unique([orderId, externalRefundId])
+}
+
+model RefundItem {
+  id                  String     @id @default(cuid())
+  refundCaseId        String
+  refundCase          RefundCase @relation(fields: [refundCaseId], references: [id])
+  esimUnitId          String
+  esimUnit            EsimUnit   @relation(fields: [esimUnitId], references: [id])
+  activeUnitId        String?    @unique // = esimUnitId while requested or approved; null once rejected
+  pickedAt            DateTime? // null = the system's guess, not confirmed yet
+  buyerRefundMyr      Decimal?   @db.Decimal(12, 2)
+  providerRequestedAt DateTime?
+  providerRefundUsd   Decimal?   @db.Decimal(12, 2) // null = not recorded, 0 = nothing came back
+  providerRefundedAt  DateTime?
+
+  @@unique([refundCaseId, esimUnitId])
+}
+
+// ---------- Money and events ----------
+
+model FinanceEntry {
+  id         String      @id @default(cuid())
+  orderId    String
+  order      Order       @relation(fields: [orderId], references: [id])
+  esimUnitId String?
+  esimUnit   EsimUnit?   @relation(fields: [esimUnitId], references: [id])
+  source     EntrySource
+  ref        String      @unique
+  label      String
+  amount     Decimal     @db.Decimal(12, 2) // money in is positive, money out is negative
+  currency   String
+  fxRate     Decimal?    @db.Decimal(12, 6)
+  amountMyr  Decimal     @db.Decimal(12, 2)
+  occurredAt DateTime
+
+  @@index([orderId])
+}
+
+model InboundEvent {
+  id          String      @id @default(cuid())
+  source      EventSource
+  dedupKey    String // SHA-256 of the raw body
+  payload     Json
+  receivedAt  DateTime    @default(now())
+  processedAt DateTime?
+  tries       Int         @default(0)
+  nextRunAt   DateTime? // null = processed, or given up
+  error       String?
+
+  @@unique([source, dedupKey])
+  @@index([nextRunAt])
+}
