@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -118,7 +118,8 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
       channelOrderNo,
       productCode,
       orderNo: `PV2026${randomBytes(4).toString('hex').toUpperCase()}${n}`,
-      iccid: `8997250230000${n}`,
+      // Like the order number, not used again after a restart: the system's database remembers it.
+      iccid: `899725${randomInt(1e12).toString().padStart(13, '0')}`,
       lpa: `LPA:1$rsp.fake-provider.example$${randomBytes(16).toString('hex').toUpperCase()}`,
       status: 'NOTACTIVE',
     };

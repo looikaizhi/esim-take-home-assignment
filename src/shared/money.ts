@@ -19,10 +19,11 @@ export function roundMoney(amount: Decimal): Decimal {
 }
 
 /**
- * Shares an amount of 0 or more out by weight. The last part takes the rounding difference, so the
- * parts add up; no part is ever less than 0.
+ * Shares an amount out by weight. The last part takes the rounding difference, so the parts add
+ * up; no part ever has the opposite sign.
  */
 export function splitMoney(total: Decimal, weights: Decimal[]): Decimal[] {
+  if (total.lt(0)) return splitMoney(total.neg(), weights).map((part) => part.neg());
   const sum = weights.reduce((a, b) => a.plus(b), new Decimal(0));
   const shares = sum.isZero() ? weights.map(() => new Decimal(1)) : weights;
   const whole = sum.isZero() ? new Decimal(weights.length) : sum;

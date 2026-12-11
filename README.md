@@ -2,6 +2,8 @@
 
 Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The design is in [docs/design.md](docs/design.md).
 
+[Start](#start) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
+
 ## Start
 
 You need [Node.js](https://nodejs.org) 22.12+ or 24+, and [Docker](https://www.docker.com), running.
@@ -33,13 +35,7 @@ curl -X POST http://localhost:3100/website/orders -H "x-api-key: local-website-k
 
 The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
 
-Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Until the Shopee and Lazada clients are written, both run through an in-memory stand-in, which holds no orders outside the tests.
-
-A buyer asks for a refund from their order page (`POST /orders/<token>/refunds` with `{"requestId":"R1","cards":["<card id>"]}`) and can take it back (`DELETE /orders/<token>/refunds/<id>`). Meanwhile only those cards are held: not bought, not delivered, their QR codes hidden. Approved, a card stops for good. An unused card is refunded in full; a used one, or one the provider cannot tell about, needs an amount from the admin. What the buyer got back (Buyer Refund) and what the provider credits (Provider Refund, in USD) are recorded apart. Refunded cards are checked every day, and ended at the provider if somebody uses them.
-
-Shopee and Lazada refunds are decided in their seller centers; we read them with each order and follow. A platform says how many cards are refunded, not which, so for "1 of 3" the system holds the card that costs us least (not bought, then not delivered, then not used) until an admin confirms that one or picks another. Until then nothing is stopped for good. With nothing to choose, it confirms by itself. The platform's refund total is shared out over the cards, to the sen. An order the platform cancels is refunded in full: every card not refunded yet, and every request still open.
-
-An order's profit is the sum of its ledger: every amount in or out, with its source, currency and rate. The website's income and gateway fee are recorded when the order comes; Shopee's and Lazada's are what the platform says it paid, read once a day until it has reported all of it, and for 30 days after a refund, since a platform then corrects its figures. Until then, or while a card is still to be bought, the profit is shown as estimated: what the buyer paid and did not get back, less the channel's fee (`FEE_RATE_*`) and the cards' cost. An estimate is never stored. A Provider Refund not recorded yet is listed as awaited, which is not the same as 0.
+Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Until the Shopee and Lazada clients are written, both run through an in-memory stand-in, which holds no orders outside the tests and the demo.
 
 Prices are the provider's cost × `PRICE_MARKUP` × `USD_TO_MYR` unless an admin sets one, and are published one listing at a time. A cost change that moves a price by more than 20% waits for an admin, a listing whose prices would break Shopee's 7× stops publishing, and a price that falls below cost after the channel's fee (`FEE_RATE_*`) is flagged. A product the provider stops selling goes out of stock everywhere, its listing kept. The product list is read once a day, every page before anything changes.
 
@@ -49,6 +45,72 @@ Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after th
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.
 
+### The demo
+
+To see the whole system work, run the demo. It takes orders from all three channels through buying, delivery, three kinds of refund, profit and the report, in a database of its own (`esim_demo`), which it empties first. It needs only the first three steps above, and can be run again at any time.
+
+```sh
+npm run demo
+```
+
+## Refunds and profit
+
+### Refunds
+
+**A refund stops that card's service, and only that card's.** While it waits for a decision the card is held: not bought, not delivered, its QR code hidden. Rejected or taken back, the card goes on as before. Approved, it stops for good:
+
+| The card was | When the refund is approved | What the eSIM costs us |
+|---|---|---|
+| Not bought yet | Never bought | Nothing |
+| Being bought | Too late to stop: if an eSIM comes, it is never delivered | Its cost, unless the provider returns it |
+| Bought or delivered | Hidden for good | Its cost, unless the provider returns it |
+
+- **Website.** The buyer picks the cards on their order page (`POST /orders/<token>/refunds` with `{"requestId":"R1","cards":["<card id>"]}`) and can take the request back (`DELETE /orders/<token>/refunds/<id>`). An admin decides. An unused card is refunded in full; for a used one, or one the provider cannot tell about, the admin enters the amount, never more than was paid for that card.
+- **Shopee and Lazada.** Refunds are decided in their seller centers, and we follow. A platform says how many cards are refunded, not which, so for "1 of 3" the system holds the card that costs us least (not bought, then not delivered, then not used) until an admin confirms that one or picks another. Until then nothing is stopped for good. With nothing to choose, it confirms by itself. The platform's refund total is shared out over the cards, to the sen.
+- **An order the platform cancels** is refunded in full: every card not refunded yet, and every request still open.
+- **Refunded cards are checked every day.** A buyer who saved the QR code could still use it, so a card found in use is ended at the provider; some types cannot be, and those are left for an admin.
+- **Two amounts are recorded apart:** what the buyer got back (Buyer Refund, MYR) and what the provider credits us (Provider Refund, USD, at the rate of the original cost). A Provider Refund not recorded yet is listed as awaited, which is not the same as 0.
+
+### Profit
+
+**An order's profit is the sum of its ledger,** `FinanceEntry`: one row for every amount in or out, each with its source, currency and rate, and a unique reference, so that nothing counts twice. A corrected amount updates its own row.
+
+| Money | Where it comes from |
+|---|---|
+| Shopee, Lazada | What the platform says it paid us, after its fees and refunds. Read once a day until it has reported all of it, and for 30 days after a refund, since a platform then corrects its figures. |
+| Website | What the buyer paid, less the gateway's fee and the Buyer Refunds. |
+| Every eSIM bought | Its cost, recorded the moment it arrives, whatever happens to the card. |
+| Provider Refund | What an admin records. |
+
+Until the platform has reported all of its money, or while a card is still to be bought, the profit is shown as **estimated**: what the buyer paid and did not get back, less the channel's fee (`FEE_RATE_*`) and the cards' cost, plus Provider Refunds. An estimate is never stored.
+
+The three kinds of refund on each channel, for a card that sells at RM 60 and costs USD 10 × 4.00 = RM 40. Shopee's fee is RM 6 and Lazada's RM 4.80, both returned with a refund; the website's gateway keeps its RM 1.80:
+
+| | Shopee | Lazada | Website |
+|---|---|---|---|
+| Refunded before use, the provider returns all | 0.00 | 0.00 | −1.80 |
+| Refunded after use, the provider returns USD 3 | −28.00 | −28.00 | −29.80 |
+| 1 of 3 cards refunded, the provider returns all for it | 28.00 | 30.40 | 34.60 |
+
+### The report, and why this one
+
+**Profit and refund rate by channel, destination and type of plan**, for any range of days. The end of `npm run demo` shows one:
+
+```text
+Channel  Destination  Type       Cards  Refunded  Refund rate  Profit
+Shopee   China        Day pass       3         1       33.33%    8.35  estimated
+Shopee   Singapore    Day pass       3         1       33.33%    5.41
+Shopee   Vietnam      Data plan      1         1      100.00%  -23.84
+```
+
+It answers the question a seller of eSIMs has every month: **what should we sell more of, reprice, or stop selling, and where?**
+
+- **Profit, not sales.** The same plan at the same price earns differently on each channel, because their fees are so far apart (18%, 8% and 3% here). Sales alone would rank them wrongly.
+- **The refund rate next to it.** For an eSIM refunded after use we may never get its cost back. A row can sell well and still lose money, and this shows why.
+- **The same split as the listings.** Destination and type are how listings are grouped, so a bad row points at the listings to change. By SKU, 570 plans on 4 shops would be mostly rows of one sale; by day, it would say when, but not what to do.
+
+How it counts: an order belongs to the day it was placed, Malaysian time, and a refund counts back to that day, so a past month can still change. The refund rate is refunded cards ÷ paid cards. Money that belongs to a whole order is shared out over its items, and the parts always add up to the order: on Shopee and Lazada by price less refunds, on the website by price, its refunds being counted on their own cards. So refunding one country's eSIM does not lower another's profit, as long as a platform returns its fee with a refund, which we assume. Rows that hold an estimate say so.
+
 ## Test
 
 ```sh
@@ -56,7 +118,20 @@ npm test
 npm run typecheck
 ```
 
-The tests need the first three steps above. They create their own database, `esim_test`, and empty it as they go, so they refuse to run on a database whose name does not end in `_test`.
+The tests need the first three steps above. They run the real system on a real PostgreSQL database, because row locks and unique constraints carry much of its correctness; only the time, the provider and the marketplaces are stand-ins. Those of orders, refunds and money start from what a channel or the provider sends, and expect figures worked out by hand. The tests cover:
+
+| | |
+|---|---|
+| **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer |
+| **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
+| **Refunds** | Every state of a card, refund against purchase and delivery, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
+| **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
+| **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock |
+| **The edges** | Signatures, encryption, logs without personal data, and no QR code of a held or refunded card on any order page |
+
+After each test of orders and refunds, three things must hold: every eSIM the provider sold has exactly one cost row, no eSIM is on two cards, and no hidden QR code is shown. One more test runs the demo, twice.
+
+The tests create their own database, `esim_test`, and empty it as they go, so they refuse to run on a database whose name does not end in `_test`. On Windows, start them from `D:\...` rather than `d:\...`: from a lower-case drive letter, Vitest loads nothing and reports a `SyntaxError`.
 
 ## Listing grouping
 
@@ -173,6 +248,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | `docs/design.md` | The design, and why it is what it is |
 | `docs/listing-grouping.md` | Every listing, option and price, written by `npm run seed` |
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
+| `demo/` | `npm run demo` |
 | `fake-server/` | The fake eSIM provider |
 | `prisma/` | Database schema, migrations, seed |
 | `src/` | The system |

@@ -286,7 +286,7 @@ For a website order the income rows are real from the start, so only the expecte
 
 - The day is the day the order was placed, Malaysia time, and refunds count back to that day. A past month can therefore change; the page says so.
 - Refund rate = refunded cards ÷ paid cards.
-- An order-level amount is shared across its items by item amount less refunds (by original amount if all was refunded). The last item takes the rounding difference, so the parts always add up.
+- An order-level amount is shared across its items by item amount less refunds (by original amount if all was refunded, and on the website, where a refund has its own row). The last item takes the rounding difference, so the parts always add up.
 - Rows containing estimated orders are marked.
 
 ## 11. External integrations

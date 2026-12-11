@@ -49,6 +49,7 @@ describe('splitMoney', () => {
     ['29.76', ['14.88', '14.88'], ['14.88', '14.88']],
     ['90.00', ['14.88', '14.88', '73.08'], ['13.02', '13.02', '63.96']], // a voucher: 90 x 14.88 / 102.84 = 13.0221
     ['10.00', ['0', '0'], ['5.00', '5.00']],
+    ['-1.00', ['60', '30'], ['-0.67', '-0.33']],
     ['20.01', ['10', '10', '0'], ['10.01', '10.00', '0.00']], // 10.005 twice would leave less than nothing
   ])('splits %s by %j, and the last part takes the difference', (total, weights, parts) => {
     const split = splitMoney(new Decimal(total), weights.map((w) => new Decimal(w)));

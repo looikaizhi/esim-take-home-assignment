@@ -1,0 +1,279 @@
+import { readFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { NestFactory } from '@nestjs/core';
+import { startFakeProvider, type FakeProvider } from '../fake-server/fake-provider.js';
+import { emptyDatabase, migrateDatabase } from '../prisma/scratch-database.js';
+import { seedCatalogue } from '../prisma/seed-catalogue.js';
+import { AppModule } from '../src/app.module.js';
+import { channelNames, destinationName, planName } from '../src/catalog/listing-text.js';
+import { sku } from '../src/catalog/grouping.js';
+import type { InMemoryMarketplaces } from '../src/channels/in-memory-marketplace.js';
+import { Marketplaces } from '../src/channels/marketplace.js';
+import { MarketplaceEventsJob, MarketplaceOrders } from '../src/channels/marketplace-orders.js';
+import type { ChannelSettlement } from '../src/finance/channel-settlement.js';
+import { Profits } from '../src/finance/profits.js';
+import { Reports, type ReportFigures } from '../src/finance/reports.js';
+import { SettlementJob } from '../src/finance/settlement-job.js';
+import { DeliveryJob } from '../src/fulfilment/delivery-job.js';
+import { ProviderEventsJob } from '../src/fulfilment/provider-events-job.js';
+import { PurchaseJob } from '../src/fulfilment/purchase-job.js';
+import type { Channel } from '../src/generated/prisma/client.js';
+import { targetPriceMyr } from '../src/pricing/target-price.js';
+import { ChannelRefunds } from '../src/refunds/channel-refunds.js';
+import { ProviderRefunds } from '../src/refunds/provider-refunds.js';
+import { Refunds } from '../src/refunds/refunds.js';
+import { StoppedCardsJob } from '../src/refunds/stopped-cards-job.js';
+import type { Config } from '../src/shared/config.js';
+import { Database } from '../src/shared/database.js';
+import { AppLogger } from '../src/shared/logger.js';
+import { Decimal, roundMoney } from '../src/shared/money.js';
+
+/** The same four sales on every channel. One card of every sale but the first is refunded. */
+const SALES: { name: string; productCode: string; quantity: number; refund?: { used: boolean; providerUsd?: string }; story: string }[] = [
+  { name: 'A sold', productCode: 'A-0047-ES-AU-K7-MQ-D-7D/60D-1GB', quantity: 2, story: 'sold, and not refunded' },
+  {
+    name: 'B refunded unused',
+    productCode: 'A-0047-ES-AU-K7-MQ-D-15D/60D-1GB',
+    quantity: 1,
+    refund: { used: false },
+    story: 'refunded before use; the provider returns its whole cost',
+  },
+  {
+    name: 'C refunded used',
+    productCode: 'A-0093-ES-AU-T-K7-5D/60D-10GB',
+    quantity: 1,
+    refund: { used: true, providerUsd: '2.00' },
+    story: 'refunded after use; the provider returns USD 2.00',
+  },
+  {
+    name: 'D 1 of 3 refunded',
+    productCode: 'A-0058-ES-AU-ab2-D-5D/60D-1GB',
+    quantity: 3,
+    refund: { used: false },
+    story: '1 of 3 refunded before use; the provider returns its whole cost',
+  },
+];
+const CHANNELS: { channel: Channel; shop: string }[] = [
+  { channel: 'SHOPEE', shop: 'SP1' },
+  { channel: 'LAZADA', shop: 'LZ1' },
+  { channel: 'WEBSITE', shop: 'WEB' },
+];
+
+/**
+ * Orders from every channel, bought, delivered, refunded in three ways, down to their profit and
+ * the report. Everything is the real system but the provider, which is the fake one, and Shopee
+ * and Lazada, which are in memory. Empties the database first, so it can be run again.
+ */
+export async function runDemo(config: Config, print: (line: string) => void): Promise<void> {
+  migrateDatabase(config.databaseUrl);
+  const provider = await startFakeProvider({ ...config.provider, callbackUrl: '' });
+  try {
+    await runWith({ ...config, provider: { ...config.provider, baseUrl: provider.url } }, provider, print);
+  } finally {
+    await provider.close();
+  }
+}
+
+async function runWith(config: Config, provider: FakeProvider, print: (line: string) => void): Promise<void> {
+  const app = await NestFactory.create(AppModule.with(config), {
+    logger: new AppLogger({ logLevels: ['error', 'warn'] }),
+    rawBody: true,
+    abortOnError: false,
+  });
+  const database = app.get(Database);
+  try {
+    await emptyDatabase(database);
+    await seedCatalogue(database, JSON.parse(readFileSync('data/provider-products.json', 'utf8')), config.pricing);
+    await app.listen(0, '127.0.0.1');
+    const { port } = (app.getHttpServer() as Server).address() as AddressInfo;
+    const address = `http://127.0.0.1:${port}`;
+    provider.options.callbackUrl = `${address}/webhooks/provider`;
+
+    const products = new Map((await database.providerProduct.findMany()).map((p) => [p.productCode, p]));
+    const shops = new Map((await database.shop.findMany()).map((s) => [s.code, s]));
+    const marketplaces = app.get(Marketplaces) as InMemoryMarketplaces;
+    const now = new Date();
+    const orders = CHANNELS.flatMap(({ channel, shop }) =>
+      SALES.map((sale) => {
+        const product = products.get(sale.productCode)!;
+        const price = targetPriceMyr(product.netPriceUsd, null, config.pricing);
+        const paid = price.times(sale.quantity);
+        return { ...sale, channel, shop: shops.get(shop)!, externalOrderId: `DEMO-${shop}-${sale.name[0]}`, sku: sku(shop, product), product, price, paid };
+      }),
+    );
+    type DemoOrder = (typeof orders)[number];
+
+    const post = async (path: string, body: object) => {
+      const response = await fetch(address + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': config.websiteApiKey },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(`POST ${path} answered ${response.status}`);
+      return response.json() as Promise<{ id: string; orderPage: string }>;
+    };
+    const saved = (order: DemoOrder) =>
+      database.order.findUniqueOrThrow({
+        where: { shopId_externalOrderId: { shopId: order.shop.id, externalOrderId: order.externalOrderId } },
+        include: { items: { include: { units: { include: { attempts: true }, orderBy: { seq: 'asc' } } } }, refundCases: { include: { items: true } } },
+      });
+    const firstCard = async (order: DemoOrder) => (await saved(order)).items[0]!.units[0]!;
+    /** The platform pushes that this order changed, and we read it afresh. */
+    const changes = async (order: DemoOrder, refunded: boolean) => {
+      marketplaces.adapterFor(order.channel).put(
+        order.shop,
+        {
+          externalOrderId: order.externalOrderId,
+          status: 'PAID',
+          channelStatus: 'PAID',
+          placedAt: now,
+          paidAt: now,
+          buyerPaidMyr: order.paid,
+          items: [{ externalItemId: '1', sku: order.sku, quantity: order.quantity, unitPriceMyr: order.price }],
+          buyer: null,
+        },
+        now,
+        refunded
+          ? [{ externalRefundId: 'R1', status: 'APPROVED', reason: null, totalMyr: order.price, requestedAt: now, items: [{ externalItemId: '1', quantity: 1 }] }]
+          : [],
+      );
+      await app.get(MarketplaceOrders).recordPush(order.shop, order.externalOrderId, `${order.externalOrderId} ${refunded}`);
+      await app.get(MarketplaceEventsJob).runOnce();
+    };
+    const place = async (order: DemoOrder) => {
+      if (order.channel !== 'WEBSITE') return changes(order, false);
+      await post('/website/orders', {
+        orderId: order.externalOrderId,
+        placedAt: now.toISOString(),
+        paidAt: now.toISOString(),
+        totalPaidMyr: order.paid.toFixed(2),
+        items: [{ itemId: '1', sku: order.sku, quantity: order.quantity, unitPriceMyr: order.price.toFixed(2) }],
+      });
+    };
+
+    print('eSIM demo');
+    print('');
+    print('The same four sales on Shopee, Lazada and the website:');
+    for (const { name, quantity, product, price, story } of orders.slice(0, SALES.length)) {
+      print(`   ${name[0]}  ${quantity} x ${planName(product)}, RM ${price.toFixed(2)} each: ${story}.`);
+    }
+    print('');
+    for (const order of orders) {
+      await place(order);
+      await place(order); // sent twice, as channels do
+    }
+    const ordered = orders.reduce((sum, order) => sum + order.quantity, 0);
+    print(`1. Orders     ${await database.order.count()} paid orders for ${ordered} eSIMs, each sent to us twice.`);
+
+    await app.get(PurchaseJob).runOnce();
+    await provider.settled();
+    await app.get(ProviderEventsJob).runOnce();
+    if (provider.sales.size !== ordered) throw new Error(`${provider.sales.size} eSIMs were bought for ${ordered} ordered`);
+    print(`2. Buying     ${provider.sales.size} eSIMs bought from the provider: one for each ordered, none twice.`);
+
+    await app.get(DeliveryJob).runOnce();
+    const chats = CHANNELS.filter(({ channel }) => channel !== 'WEBSITE').map(({ channel }) => marketplaces.adapterFor(channel).messages.length);
+    const delivered = await database.esimUnit.count({ where: { status: 'DELIVERED' } });
+    const sent = chats.reduce((a, b) => a + b, 0);
+    print(`3. Delivery   ${delivered} delivered: ${sent} in the Shopee and Lazada chats, ${delivered - sent} on the website's order pages.`);
+
+    const refunds = orders.filter((order) => order.refund);
+    for (const order of refunds.filter((o) => o.refund!.used)) {
+      await provider.setOrderStatus((await firstCard(order)).iccid!, 'INUSE');
+    }
+    await app.get(ProviderEventsJob).runOnce();
+    for (const order of refunds) {
+      const card = await firstCard(order);
+      if (order.channel === 'WEBSITE') {
+        const { pageToken } = await saved(order);
+        const { id } = await post(`/orders/${pageToken}/refunds`, { requestId: 'R1', cards: [card.id] });
+        await app.get(Refunds).approve(id, order.refund!.used ? { [card.id]: order.price.toFixed(2) } : {});
+      } else {
+        await changes(order, true);
+        // Three alike, and the platform does not say which one: an admin does.
+        if (order.quantity > 1) await app.get(ChannelRefunds).confirm((await saved(order)).refundCases[0]!.id, [card.id]);
+      }
+    }
+    await app.get(StoppedCardsJob).runOnce();
+    for (const order of refunds) {
+      const usd = order.refund!.providerUsd ?? order.product.netPriceUsd.toFixed(2);
+      await app.get(ProviderRefunds).record((await saved(order)).refundCases[0]!.items[0]!.id, usd);
+    }
+    const stopped = await database.esimUnit.count({ where: { status: 'REFUNDED' } });
+    const ended = await database.esimUnit.count({ where: { terminatedAt: { not: null } } });
+    print(`4. Refunds    ${stopped} cards refunded and stopped; ${ended} of them were in use, and were ended at the provider.`);
+
+    for (const order of refunds.filter((o) => o.channel !== 'WEBSITE')) {
+      marketplaces.adapterFor(order.channel).settle(order.shop, order.externalOrderId, settlement(order, config.feeRates[order.channel], now));
+    }
+    await app.get(SettlementJob).runOnce();
+    print('5. Money      Shopee and Lazada have settled their refunded orders, and not yet the others.');
+
+    const lines: string[][] = [];
+    for (const order of orders) {
+      const profit = (await app.get(Profits).of((await saved(order)).id))!;
+      const sum = (amounts: { amountMyr: string | null }[]) => amounts.reduce((total, a) => total.plus(a.amountMyr ?? 0), new Decimal(0)).toFixed(2);
+      const of = (source: string) => profit.entries.filter((entry) => entry.source === source && entry.counted);
+      lines.push([
+        channelNames[order.channel],
+        order.name,
+        order.paid.toFixed(2),
+        sum([...of('CHANNEL'), ...profit.estimates]),
+        sum(of('PROVIDER_COST')),
+        sum(of('PROVIDER_CREDIT')),
+        profit.profitMyr,
+        profit.estimated ? 'estimated' : '',
+      ]);
+    }
+    print('');
+    print('Profit per order, in MYR. Income is after fees and Buyer Refunds.');
+    print('');
+    table(['Channel', 'Sale', 'Buyer paid', 'Income', 'eSIM cost', 'Provider Refund', 'Profit', ''], lines, 2).forEach((line) => print(line));
+
+    const today = new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const report = await app.get(Reports).build(today, today);
+    const shown = (f: ReportFigures) => [`${f.cards}`, `${f.refundedCards}`, `${f.refundRatePercent}%`, f.profitMyr, f.estimated ? 'estimated' : ''];
+    const typeNames = { DAILY_PACK: 'Day pass', DATA_PACK: 'Data plan' };
+    print('');
+    print('Report: profit and refund rate by channel, destination and type.');
+    print('');
+    table(
+      ['Channel', 'Destination', 'Type', 'Cards', 'Refunded', 'Refund rate', 'Profit', ''],
+      [
+        ...report.rows.map((row) => [channelNames[row.channel], destinationName(row.destination!), typeNames[row.type!], ...shown(row)]),
+        ['Total', '', '', ...shown(report.total)],
+      ],
+      3,
+    ).forEach((line) => print(line));
+  } finally {
+    await app.close();
+  }
+}
+
+/** The order's money as the platform would report it. It gives its fee back with a refund. */
+function settlement(order: { channel: Channel; paid: Decimal; price: Decimal }, feeRate: Decimal, at: Date): ChannelSettlement {
+  const entry = (id: string, label: string, amountMyr: Decimal) => ({ id, label, amountMyr, at });
+  const fee = roundMoney(order.paid.times(feeRate));
+  const returned = roundMoney(order.price.times(feeRate));
+  return {
+    complete: true,
+    entries:
+      order.channel === 'SHOPEE'
+        ? [entry('escrow', 'Escrow', order.paid.minus(fee).minus(order.price).plus(returned))]
+        : [
+            entry('1', 'Item price', order.paid),
+            entry('2', 'Fees', fee.neg()),
+            entry('3', 'Item price returned', order.price.neg()),
+            entry('4', 'Fees returned', returned),
+          ],
+  };
+}
+
+/** Lines of text: these first columns are words, to the left; the others are numbers, to the right. */
+function table(head: string[], rows: string[][], words: number): string[] {
+  const widths = head.map((title, i) => Math.max(title.length, ...rows.map((row) => row[i]!.length)));
+  const line = (cells: string[]) =>
+    cells.map((cell, i) => (i < words || i === cells.length - 1 ? cell.padEnd(widths[i]!) : cell.padStart(widths[i]!))).join('  ').trimEnd();
+  return [line(head), widths.map((width) => '-'.repeat(width)).join('  ').trimEnd(), ...rows.map(line)];
+}

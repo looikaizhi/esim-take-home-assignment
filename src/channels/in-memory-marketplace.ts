@@ -8,7 +8,7 @@ import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type Varia
 
 /**
  * Shopee or Lazada, in memory, until their clients are written: as agreed in the design, orders
- * run through it until then. It holds what it is given, which is nothing outside tests.
+ * run through it until then. It holds what it is given, which is nothing outside tests and the demo.
  */
 export class InMemoryMarketplace implements MarketplaceAdapter {
   private readonly orders = new Map<string, { order: ChannelOrder; refunds: ChannelRefund[]; updatedAt: Date }>();

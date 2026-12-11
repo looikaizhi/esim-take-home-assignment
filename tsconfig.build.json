@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src", "prisma/seed.ts", "fake-server/main.ts"]
+  "include": ["src", "prisma/seed.ts", "fake-server/main.ts", "demo/main.ts"]
 }
