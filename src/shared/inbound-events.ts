@@ -19,7 +19,8 @@ export async function processDueEvents(
 ): Promise<void> {
   const due = await database.inboundEvent.findMany({
     where: { source: { in: sources }, nextRunAt: { lte: clock.now() } },
-    orderBy: { receivedAt: 'asc' },
+    // Ids are made in order too, for those received in the same millisecond.
+    orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
     take: 100,
   });
   for (const event of due) {

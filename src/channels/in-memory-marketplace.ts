@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
 import type { ChannelOrder } from '../orders/channel-order.js';
+import type { ChannelRefund } from '../refunds/channel-refund.js';
 import { chatMessage } from './chat-message.js';
 import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type VariationPrice } from './marketplace.js';
 
@@ -9,16 +10,16 @@ import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type Varia
  * run through it until then. It holds what it is given, which is nothing outside tests.
  */
 export class InMemoryMarketplace implements MarketplaceAdapter {
-  private readonly orders = new Map<string, { order: ChannelOrder; updatedAt: Date }>();
+  private readonly orders = new Map<string, { order: ChannelOrder; refunds: ChannelRefund[]; updatedAt: Date }>();
   readonly polls: { shopCode: string; from: Date; to: Date }[] = [];
   readonly messages: { shopCode: string; externalOrderId: string; text: string }[] = [];
   readonly shipped: { shopCode: string; externalOrderId: string }[] = [];
   readonly pricePushes: { shopCode: string; listingCode: string; prices: [string, string][] }[] = [];
   readonly stockPushes: { shopCode: string; sku: string; inStock: boolean }[] = [];
 
-  /** The platform now holds this version of the order, last changed at updatedAt. */
-  put(shop: Shop, order: ChannelOrder, updatedAt: Date): void {
-    this.orders.set(`${shop.id}|${order.externalOrderId}`, { order, updatedAt });
+  /** The platform now holds this version of the order and its refunds, last changed at updatedAt. */
+  put(shop: Shop, order: ChannelOrder, updatedAt: Date, refunds: ChannelRefund[]): void {
+    this.orders.set(`${shop.id}|${order.externalOrderId}`, { order, refunds, updatedAt });
   }
 
   async listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]> {
@@ -30,6 +31,10 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
 
   async fetchOrder(shop: Shop, externalOrderId: string): Promise<ChannelOrder | null> {
     return this.orders.get(`${shop.id}|${externalOrderId}`)?.order ?? null;
+  }
+
+  async fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]> {
+    return this.orders.get(`${shop.id}|${externalOrderId}`)?.refunds ?? [];
   }
 
   async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {

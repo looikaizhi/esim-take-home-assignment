@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { Shop } from '../generated/prisma/client.js';
+import { flagForReview } from '../orders/flag-for-review.js';
 import { OrderIntake } from '../orders/order-intake.js';
+import { ChannelRefunds } from '../refunds/channel-refunds.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
@@ -12,8 +14,9 @@ const POLL_EVERY_MS = 10 * 60_000;
 const OVERLAP_MS = 10 * 60_000;
 
 /**
- * Shopee and Lazada orders. A push only says that an order changed, and pushes can be lost, so
- * every 10 minutes we also ask each shop which orders changed. Either way the order is read afresh.
+ * Shopee and Lazada orders, and their refunds. A push only says that an order changed, and pushes
+ * can be lost, so every 10 minutes we also ask each shop which orders changed. Either way the
+ * order is read afresh.
  */
 @Injectable()
 export class MarketplaceOrders {
@@ -22,6 +25,7 @@ export class MarketplaceOrders {
     private readonly clock: Clock,
     private readonly marketplaces: Marketplaces,
     private readonly intake: OrderIntake,
+    private readonly refunds: ChannelRefunds,
   ) {}
 
   /**
@@ -45,14 +49,17 @@ export class MarketplaceOrders {
     });
   }
 
-  /** Reads the order as it is now, and saves it. */
+  /** Reads the order and its refunds as they are now, and saves them. */
   async sync(shop: Shop, externalOrderId: string): Promise<void> {
-    const order = await this.marketplaces.adapterFor(shop.channel).fetchOrder(shop, externalOrderId);
+    const marketplace = this.marketplaces.adapterFor(shop.channel);
+    const order = await marketplace.fetchOrder(shop, externalOrderId);
     if (!order) throw new Error(`Shop ${shop.code} has no order ${externalOrderId}`);
     const { order: saved, changedAfterPayment } = await this.intake.receive(shop, order);
     if (changedAfterPayment) {
-      await this.intake.flagForReview(saved.id, 'Items or quantities changed after payment: nothing was bought or refunded for the change');
+      await flagForReview(this.database, saved.id, 'Items or quantities changed after payment: nothing was bought or refunded for the change');
     }
+    // Read only now, so that failing to holds up neither a new order nor a cancellation.
+    await this.refunds.receive(saved.id, await marketplace.fetchRefunds(shop, externalOrderId));
   }
 
   /**

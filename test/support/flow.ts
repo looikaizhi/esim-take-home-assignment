@@ -11,6 +11,7 @@ import { PurchaseAdmin } from '../../src/fulfilment/purchase-admin.js';
 import { PurchaseJob } from '../../src/fulfilment/purchase-job.js';
 import type { Channel, PrismaClient, Shop } from '../../src/generated/prisma/client.js';
 import { BuyerDetailsPurgeJob } from '../../src/orders/buyer-details-purge-job.js';
+import { ChannelRefunds } from '../../src/refunds/channel-refunds.js';
 import { ProviderRefunds } from '../../src/refunds/provider-refunds.js';
 import { Refunds } from '../../src/refunds/refunds.js';
 import { StoppedCardsJob } from '../../src/refunds/stopped-cards-job.js';
@@ -62,6 +63,7 @@ export async function startFlow(provider: ProviderGateway) {
     askRefund: (orderPage: string, body: object) => api().post(`${orderPage}/refunds`).send(body),
     withdrawRefund: (orderPage: string, refundId: string) => api().delete(`${orderPage}/refunds/${refundId}`),
     refunds: started.app.get(Refunds),
+    channelRefunds: started.app.get(ChannelRefunds),
     providerRefunds: started.app.get(ProviderRefunds),
     stoppedCards: () => started.app.get(StoppedCardsJob).runOnce(),
     purgeBuyerDetails: () => started.app.get(BuyerDetailsPurgeJob).runOnce(),

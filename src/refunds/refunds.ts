@@ -8,6 +8,7 @@ import { noRefund } from './card-refund.js';
 import { CardUsage } from './card-usage.js';
 import { paidPerCard } from './paid-per-card.js';
 import { amountOrRefuse, RefundRefused } from './refund-refused.js';
+import { releaseCards } from './release-cards.js';
 import { stopCard } from './stop-card.js';
 
 export interface RefundRequest {
@@ -172,18 +173,7 @@ export class Refunds {
     return this.database.$transaction(async (tx) => {
       await lockOrder(tx, refund.orderId);
       await this.decide(tx, refund.id, 'REJECTED');
-      // A purchase whose result is unknown was only looked up meanwhile. If that used up its tries,
-      // it starts over, with the same key; tries of 1 still says that it was sent.
-      await tx.providerOrder.updateMany({
-        where: {
-          status: 'PENDING',
-          tries: { gt: 0 },
-          nextRunAt: null,
-          esimUnit: { refundItems: { some: { refundCaseId: refund.id, activeUnitId: { not: null } } } },
-        },
-        data: { tries: 1, nextRunAt: this.clock.now() },
-      });
-      await tx.refundItem.updateMany({ where: { refundCaseId: refund.id }, data: { activeUnitId: null } });
+      await releaseCards(tx, { refundCaseId: refund.id }, this.clock.now());
       return tx.refundCase.findUniqueOrThrow({ where: { id: refund.id }, include: { items: true } });
     });
   }

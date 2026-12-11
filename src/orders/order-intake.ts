@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type Order, type OrderItem, type Shop } from '../generated/prisma/client.js';
 import { createAttempt } from '../fulfilment/attempts.js';
+import { cancelOrder } from '../refunds/cancel-order.js';
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
@@ -31,7 +32,8 @@ export class OrderIntake {
    * Saves what a channel reports about an order. An unpaid order is recorded only. Once paid, each
    * unit gets a card with its first purchase attempt and its idempotency key, so that the key
    * exists before the provider is ever called; a card whose SKU we do not know gets no attempt
-   * until an admin picks its product. A cancelled order never buys again, whatever arrives later.
+   * until an admin picks its product. A cancelled order is refunded in full, and never buys again,
+   * whatever arrives later.
    * A paid order whose items changed since buys and refunds nothing for the change: it comes back
    * with changedAfterPayment, for the caller to refuse or flag. On the website, any other change
    * counts too; a platform may adjust its amounts after payment.
@@ -44,11 +46,6 @@ export class OrderIntake {
       if (!sentTwiceAtOnce) throw error;
       return this.receiveOnce(shop, order); // the other one saved it: now it is an update
     }
-  }
-
-  /** Something an admin must look at. The first note stays. */
-  async flagForReview(orderId: string, note: string): Promise<void> {
-    await this.database.order.updateMany({ where: { id: orderId, reviewNote: null }, data: { reviewNote: note } });
   }
 
   private receiveOnce(shop: Shop, order: ChannelOrder): Promise<Received> {
@@ -93,7 +90,12 @@ export class OrderIntake {
     if (saved.cancelledAt) return unchanged;
     await this.keepBuyerDetails(tx, shop, saved, order);
     if (order.status === 'CANCELLED') {
-      await tx.order.updateMany({ where: { id: saved.id, cancelledAt: null }, data: { cancelledAt: this.clock.now(), channelStatus: order.channelStatus } });
+      const now = this.clock.now();
+      const cancelled = await tx.order.updateMany({
+        where: { id: saved.id, cancelledAt: null },
+        data: { cancelledAt: now, channelStatus: order.channelStatus },
+      });
+      if (cancelled.count > 0) await cancelOrder(tx, saved.id, now);
       return unchanged;
     }
     if (!saved.paidAt) {

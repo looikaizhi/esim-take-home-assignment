@@ -11,8 +11,7 @@ import { Database } from '../shared/database.js';
 
 /**
  * Delivers each card as soon as it is issued, then marks an order shipped once at least one card
- * is delivered and none is still to be bought or sent. A cancelled order is not delivered, nor is a
- * card with a refund.
+ * is delivered and none is still to be bought or sent. A card with a refund is not delivered.
  */
 @Injectable()
 export class DeliveryJob implements BackgroundJob, OnModuleInit {
@@ -32,7 +31,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
 
   async runOnce(): Promise<void> {
     const issued = await this.database.esimUnit.findMany({
-      where: { status: 'ISSUED', orderItem: { order: { cancelledAt: null } }, ...noRefund },
+      where: { status: 'ISSUED', ...noRefund },
       select: { id: true, orderItem: { select: { order: { select: { id: true, shop: true } } } } },
     });
     for (const card of issued) {
@@ -60,7 +59,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
         include: { items: { include: { units: true } } },
       });
       const unit = order.items.flatMap((item) => item.units).find((u) => u.id === cardId);
-      if (order.cancelledAt || unit?.status !== 'ISSUED' || !unit.lpa || !unit.latestActivationAt) return null;
+      if (unit?.status !== 'ISSUED' || !unit.lpa || !unit.latestActivationAt) return null;
       if (await cardRefund(tx, cardId)) return null;
       const now = this.clock.now();
       if (shop.channel === 'WEBSITE') {
@@ -94,7 +93,6 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
     const ready = await this.database.order.findMany({
       where: {
         shippedAt: null,
-        cancelledAt: null,
         items: { some: { units: { some: { status: 'DELIVERED' } } } },
         NOT: { items: { some: { units: { some: { status: { in: ['QUEUED', 'PURCHASING', 'ISSUED', 'FAILED'] } } } } } },
       },

@@ -68,8 +68,8 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
    * Moves the card to PURCHASING and the attempt's next run 2 minutes ahead, and commits: if the
    * process dies during the call, the attempt is due again by itself, with the same key. Returns
    * null when someone else took the attempt, or the card no longer needs buying. A card that is
-   * unwanted, because its order is cancelled or it has a refund, buys nothing more; an attempt
-   * already sent comes back to be looked up, since an eSIM it bought must have its cost recorded.
+   * unwanted, because it has a refund, buys nothing more; an attempt already sent comes back to be
+   * looked up, since an eSIM it bought must have its cost recorded.
    */
   private claim(id: string): Promise<{ attempt: ProviderOrder; unwanted: boolean } | null> {
     return this.database.$transaction(async (tx) => {
@@ -88,22 +88,16 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       });
       if (taken.count === 0) return null;
 
-      const cancelled = await tx.order.count({
-        where: { cancelledAt: { not: null }, items: { some: { units: { some: { id: attempt.esimUnitId } } } } },
+      const card = await tx.esimUnit.updateMany({
+        where: { id: attempt.esimUnitId, status: { in: ['QUEUED', 'PURCHASING'] } },
+        data: { status: 'PURCHASING' },
       });
-      const card =
-        cancelled > 0 && attempt.tries === 0
-          ? { count: 0 }
-          : await tx.esimUnit.updateMany({
-              where: { id: attempt.esimUnitId, status: { in: ['QUEUED', 'PURCHASING'] } },
-              data: { status: 'PURCHASING' },
-            });
       if (card.count === 0) {
         await tx.providerOrder.update({ where: { id }, data: { nextRunAt: null } });
         return null;
       }
       const claimed = await tx.providerOrder.findUniqueOrThrow({ where: { id } });
-      return { attempt: claimed, unwanted: refund !== null || cancelled > 0 };
+      return { attempt: claimed, unwanted: refund !== null };
     });
   }
 

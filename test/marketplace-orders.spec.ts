@@ -1,50 +1,21 @@
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { ChannelOrder } from '../src/orders/channel-order.js';
 import { Decimal } from '../src/shared/money.js';
 import { AppLogger } from '../src/shared/logger.js';
 import { Secrets } from '../src/shared/secrets.js';
 import { china, seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
-import { cardsOf, MINUTE, order as websiteOrder, startFlow } from './support/flow.js';
+import { cardsOf, MINUTE, order as websiteOrder } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
+import { buyer, paid, startMarketplace, unpaid } from './support/marketplace.js';
 
 const db = useTestDatabase();
 let provider: FakeProvider;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const buyer = { id: 'buyer-1', name: 'Siti binti Ahmad', phone: '+60123456789', email: 'siti@example.com', region: 'Selangor' };
-const paid = (change: Partial<ChannelOrder> = {}): ChannelOrder => ({
-  externalOrderId: '260115ABC',
-  status: 'PAID',
-  channelStatus: 'READY_TO_SHIP',
-  placedAt: new Date('2026-01-15T03:58:00Z'),
-  paidAt: new Date('2026-01-15T03:59:00Z'),
-  buyerPaidMyr: new Decimal('29.76'),
-  items: [{ externalItemId: '1', sku: 'SP1-CN-DAY-1GB-03D', quantity: 2, unitPriceMyr: new Decimal('14.88') }],
-  buyer,
-  ...change,
-});
-const unpaid = (change: Partial<ChannelOrder> = {}) => paid({ status: 'UNPAID', channelStatus: 'UNPAID', paidAt: null, ...change });
-
-async function start() {
-  const app = await startFlow(provider);
-  const shop = (code: string) => db.shop.findUniqueOrThrow({ where: { code } });
-  return {
-    ...app,
-    /** The platform now holds this version of the order, last changed at `at` (now by default). */
-    async platformHas(shopCode: string, order: ChannelOrder, at = app.clock.now()) {
-      app.marketplace(shopCode === 'LZ1' ? 'LAZADA' : 'SHOPEE').put(await shop(shopCode), order, at);
-    },
-    /** The platform pushes "this order changed", and we act on it. */
-    async pushed(shopCode: string, externalOrderId: string) {
-      await app.push(await shop(shopCode), externalOrderId);
-      await app.marketplaceEvents();
-    },
-  };
-}
+const start = () => startMarketplace(db, provider);
 const orders = () => db.order.findMany({ include: { items: true, buyerPii: true }, orderBy: { externalOrderId: 'asc' } });
 
 beforeEach(async () => {
@@ -145,7 +116,7 @@ describe('a marketplace order', () => {
     // Sending it again, even with the same key, could buy what the first call never reached.
     expect([provider.calls.length, provider.lookups.length]).toEqual([1, 1]);
     // Its cost is recorded, but a cancelled order is not delivered.
-    expect((await cardsOf(db)).map((c) => c.status)).toEqual(['ISSUED', 'QUEUED']);
+    expect((await cardsOf(db)).map((c) => c.status)).toEqual(['REFUNDED', 'CANCELLED']);
     expect(app.marketplace('SHOPEE').messages).toEqual([]);
     expect(await db.financeEntry.count()).toBe(1);
   });
