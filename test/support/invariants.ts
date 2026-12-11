@@ -28,7 +28,7 @@ export async function assertInvariants(
     for (const card of hidden) {
       const { pageToken } = card.orderItem.order;
       if (!pageToken) continue;
-      const page = await request(app.getHttpServer()).get(`/orders/${pageToken}`).expect(200);
+      const page = await request(app.getHttpServer()).get(`/orders/${pageToken}`).set('accept', 'application/json').expect(200);
       expect(page.text, `card ${card.id} is hidden`).not.toContain(card.lpa);
     }
   }

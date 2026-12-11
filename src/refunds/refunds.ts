@@ -33,6 +33,9 @@ export interface ReviewedCard {
 const BUYER = 'buyer:';
 const ADMIN = 'admin:';
 
+/** Whether a buyer opened this refund, rather than an admin. */
+export const isBuyers = (refund: RefundCase) => refund.externalRefundId.startsWith(BUYER);
+
 /** Refunds of website orders: buyers ask for them, admins decide them. */
 @Injectable()
 export class Refunds {
@@ -57,7 +60,7 @@ export class Refunds {
   async withdraw(orderId: string, refundId: string): Promise<RefundWithItems | null> {
     const refund = await this.database.refundCase.findFirst({ where: { id: refundId, orderId } });
     if (!refund) return null;
-    if (!refund.externalRefundId.startsWith(BUYER)) throw new RefundRefused('This refund was opened by us');
+    if (!isBuyers(refund)) throw new RefundRefused('This refund was opened by us');
     return this.release(refund);
   }
 

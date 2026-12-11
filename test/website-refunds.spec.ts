@@ -70,7 +70,7 @@ describe('asking for a refund', () => {
     const first = await app.askRefund(orderPage, { requestId: 'R1', cards: [ids[0], ids[2]], reason: 'Trip cancelled' }).expect(200);
     const again = await app.askRefund(orderPage, { requestId: 'R1', cards: [ids[2], ids[0]] }).expect(200);
 
-    expect(first.body).toEqual({ id: expect.any(String), status: 'requested', cards: [ids[0], ids[2]] });
+    expect(first.body).toEqual({ id: expect.any(String), status: 'requested', cards: [ids[0], ids[2]], canWithdraw: true });
     expect(again.body).toEqual(first.body);
     expect((await app.orderPage(orderPage)).body.refunds).toEqual([first.body]);
     expect(await db.refundCase.findMany()).toMatchObject([{ status: 'REQUESTED', reason: 'Trip cancelled' }]);

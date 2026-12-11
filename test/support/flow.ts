@@ -53,7 +53,8 @@ export async function startFlow(provider: ProviderGateway) {
     ...started,
     placeOrder: (body: object, key = testWebsiteKey) => api().post('/website/orders').set('x-api-key', key).send(body),
     sendWebhook: (raw: string) => api().post('/webhooks/provider').set('content-type', 'application/json').send(raw),
-    orderPage: (path: string) => api().get(path),
+    /** The order, as the buyer's page asks for it. */
+    orderPage: (path: string) => api().get(path).set('accept', 'application/json'),
     purchases: () => started.app.get(PurchaseJob).runOnce(),
     events: () => started.app.get(ProviderEventsJob).runOnce(),
     deliveries: () => started.app.get(DeliveryJob).runOnce(),

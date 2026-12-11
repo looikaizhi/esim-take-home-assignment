@@ -11,16 +11,18 @@ import {
 } from '@nestjs/common';
 import { RefundRefused } from '../../refunds/refund-refused.js';
 import { refundRequest } from '../../refunds/refund-request.js';
-import { Refunds, type RefundWithItems } from '../../refunds/refunds.js';
+import { isBuyers, Refunds, type RefundWithItems } from '../../refunds/refunds.js';
 import { Database } from '../../shared/database.js';
+import type { ShownRefund } from './order-page-api.js';
 import { parseBody } from '../../shared/parse-body.js';
 
 /** A refund as its buyer sees it. */
-export function shownRefund(refund: RefundWithItems) {
+export function shownRefund(refund: RefundWithItems): ShownRefund {
   return {
     id: refund.id,
-    status: refund.status.toLowerCase(),
+    status: refund.status === 'APPROVED' ? 'approved' : refund.status === 'REJECTED' ? 'rejected' : 'requested',
     cards: refund.items.map((item) => item.esimUnitId).sort(),
+    canWithdraw: refund.status === 'REQUESTED' && isBuyers(refund),
   };
 }
 
