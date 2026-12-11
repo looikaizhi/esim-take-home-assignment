@@ -29,7 +29,8 @@ export class PricePublisher {
     const prices = planPrices(listing.variations, this.config.pricing, approved);
     const problems = priceProblems(listing.shop.channel, listing.code, prices);
     if (problems.length > 0) return { problems, pushError: null };
-    const changed = prices.some((p) => !p.variation.publishedPriceMyr?.eq(p.priceMyr));
+    // A push that failed is sent again even when the price is back where it was: the channel may have taken it.
+    const changed = prices.some(({ variation, priceMyr }) => !variation.publishedPriceMyr?.eq(priceMyr) || variation.pushError?.startsWith(PRICE));
     if (!changed) return { problems: [], pushError: null };
 
     try {
@@ -63,7 +64,7 @@ export class PricePublisher {
     });
     for (const variation of listing.variations) {
       const inStock = variation.product.active;
-      if (variation.publishedInStock === inStock) continue;
+      if (variation.publishedInStock === inStock && !variation.pushError?.startsWith(STOCK)) continue;
       try {
         if (listing.shop.channel !== 'WEBSITE') {
           await this.marketplaces.adapterFor(listing.shop.channel).pushStock(listing.shop, variation, inStock);

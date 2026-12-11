@@ -153,6 +153,7 @@ model Order {
   isRepeatBuyer   Boolean        @default(false)
   pageToken       String?        @unique // website only: opens the buyer's order page
   reviewNote      String? // something an admin must look at
+  reviewedNotes   String[]       @default([]) // what they have looked at: not brought up again
   items           OrderItem[]
   buyerPii        OrderBuyerPii?
   refundCases     RefundCase[]
@@ -238,6 +239,7 @@ model ProviderOrder {
   failureCode     String?
   tries           Int           @default(0)
   nextRunAt       DateTime? // null = nothing to do, or waiting for an admin
+  refundRequestedAt DateTime? // an EXTRA one: the provider was asked for its money back
   createdAt       DateTime      @default(now())
 
   @@unique([esimUnitId, attemptNo])

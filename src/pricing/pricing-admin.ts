@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
-import { parseMoney } from '../shared/money.js';
+import { parseMoney, type Decimal } from '../shared/money.js';
 import { planPrices, priceProblems } from './price-plan.js';
 import { PricePublisher } from './price-publisher.js';
 
-/** An admin asked for a price its channel would refuse. */
+/** An admin asked for a price that is none, or that its channel refuses. */
 export class PriceRefused extends Error {}
 
 /** What an admin can do about prices. */
@@ -23,7 +23,7 @@ export class PricingAdmin {
    * then break its channel's limit. A push that fails is sent again by the publish job.
    */
   async setOverride(variationId: string, priceMyr: string | null): Promise<void> {
-    const price = priceMyr === null ? null : parseMoney(priceMyr);
+    const price = priceMyr === null ? null : amountOrRefuse(priceMyr);
     if (price && !price.gt(0)) throw new PriceRefused('A price must be more than 0');
     const variation = await this.database.listingVariation.findUniqueOrThrow({
       where: { id: variationId },
@@ -47,6 +47,22 @@ export class PricingAdmin {
     const { listingId } = await this.database.listingVariation.findUniqueOrThrow({ where: { id: variationId } });
     const { problems, pushError } = await this.publisher.publishPrices(listingId, new Set([variationId]));
     if (problems.length > 0) throw new PriceRefused(problems.join('; '));
-    if (pushError) throw new Error(`Not published, approve again: ${pushError}`);
+    if (pushError) throw new PriceRefused(`Not published, approve again: ${pushError}`);
+  }
+
+  /** Sends a listing's prices and stock again now, instead of waiting for the publish job. */
+  async publish(listingId: string): Promise<void> {
+    const { problems, pushError } = await this.publisher.publishPrices(listingId);
+    await this.publisher.publishStock(listingId);
+    if (problems.length > 0) throw new PriceRefused(problems.join('; '));
+    if (pushError) throw new PriceRefused(`Not published: ${pushError}`);
+  }
+}
+
+function amountOrRefuse(text: string): Decimal {
+  try {
+    return parseMoney(text);
+  } catch (error) {
+    throw new PriceRefused((error as Error).message);
   }
 }

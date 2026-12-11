@@ -56,7 +56,8 @@ export class MarketplaceOrders {
     if (!order) throw new Error(`Shop ${shop.code} has no order ${externalOrderId}`);
     const { order: saved, changedAfterPayment } = await this.intake.receive(shop, order);
     if (changedAfterPayment) {
-      await flagForReview(this.database, saved.id, 'Items or quantities changed after payment: nothing was bought or refunded for the change');
+      const now = order.items.map((item) => `${item.quantity} x ${item.sku}`).join(', ');
+      await flagForReview(this.database, saved.id, `Changed after payment, to ${now}: nothing was bought or refunded for it`);
     }
     // Read only now, so that failing to holds up neither a new order nor a cancellation.
     await this.refunds.receive(saved.id, await marketplace.fetchRefunds(shop, externalOrderId));

@@ -22,7 +22,7 @@ export function providerRefundState(
 }
 
 /** The ledger row of what the provider credited for an extra eSIM. */
-const extraRefundRef = (attemptId: string) => `extra-refund:${attemptId}`;
+export const extraRefundRef = (attemptId: string) => `extra-refund:${attemptId}`;
 
 /** eSIMs of these cards that we paid for in vain, and whose Provider Refund is not recorded yet. */
 export function awaitedProviderRefunds(
@@ -33,7 +33,7 @@ export function awaitedProviderRefunds(
     const refunded = card.refundItems.map((item) => providerRefundState({ ...item, esimUnit: card }));
     const extra = card.attempts
       .filter((attempt) => attempt.status === 'EXTRA' && !ledger.some((entry) => entry.ref === extraRefundRef(attempt.id)))
-      .map(() => 'not requested' as const);
+      .map((attempt) => (attempt.refundRequestedAt ? 'waiting' : 'not requested'));
     return [...refunded, ...extra].flatMap((state) =>
       state === null || state === 'recorded' ? [] : [{ cardId: card.id, state }],
     );
@@ -80,6 +80,15 @@ export class ProviderRefunds {
       });
       await credit(tx, `provider-refund:${item.id}`, orderId, bought, amount, now);
     });
+  }
+
+  /** The admin has asked the provider for the money of an extra eSIM. */
+  async markExtraRequested(attemptId: string): Promise<void> {
+    const marked = await this.database.providerOrder.updateMany({
+      where: { id: attemptId, status: 'EXTRA' },
+      data: { refundRequestedAt: this.clock.now() },
+    });
+    if (marked.count === 0) throw new RefundRefused(`Attempt ${attemptId} bought no extra eSIM`);
   }
 
   /** What the provider credited for an extra eSIM: one bought that no card needed. Again, to correct it. */

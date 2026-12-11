@@ -17,3 +17,15 @@ export type Refusal = 'temporary' | 'low-balance' | 'unbuyable';
 export function refusalOf(code: string | null): Refusal | null {
   return (code && refusals[code]) || null;
 }
+
+const reasons: Record<Refusal, string> = {
+  temporary: 'the provider had no eSIM to sell, or had a problem',
+  'low-balance': 'our balance at the provider is too low',
+  unbuyable: 'the provider does not sell this product',
+};
+
+/** The same for an admin to read. */
+export function refusalReason(code: string | null): string {
+  const refusal = refusalOf(code);
+  return refusal ? `${reasons[refusal]} (${code})` : `the provider did not sell it (${code ?? 'no reason given'})`;
+}

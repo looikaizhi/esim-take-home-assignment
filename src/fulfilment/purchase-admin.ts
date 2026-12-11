@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { ProviderOrder } from '../generated/prisma/client.js';
 import { lockOrder } from '../orders/lock-order.js';
 import { ProviderGateway } from '../provider/provider-gateway.js';
 import { refusalOf } from '../provider/refusals.js';
@@ -12,6 +13,11 @@ import { PurchaseOutcomes } from './purchase-outcomes.js';
 
 /** An admin asked for something the card's state does not allow. */
 export class PurchaseRefused extends Error {}
+
+/** An attempt that stopped with its result unknown: only an admin can find out. */
+export function isWaitingForAdmin(attempt: ProviderOrder): boolean {
+  return attempt.status === 'PENDING' && attempt.nextRunAt === null && attempt.outcomeUnknown;
+}
 
 /** What an admin can do about a purchase that is stuck. */
 @Injectable()
@@ -100,9 +106,9 @@ export class PurchaseAdmin {
     });
   }
 
-  /** Only an attempt that stopped with its result unknown waits for an admin. */
-  private mustWait(attempt: { id: string; status: string; nextRunAt: Date | null; outcomeUnknown: boolean }): void {
-    if (attempt.status !== 'PENDING' || attempt.nextRunAt !== null || !attempt.outcomeUnknown) {
+  private mustWait(attempt: ProviderOrder): void {
+    // One the provider took is followed by itself, but an admin may know more.
+    if (!isWaitingForAdmin(attempt) && attempt.status !== 'SUBMITTED') {
       throw new PurchaseRefused(`Attempt ${attempt.id} is not waiting for an admin`);
     }
   }

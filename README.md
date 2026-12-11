@@ -2,7 +2,7 @@
 
 Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The design is in [docs/design.md](docs/design.md).
 
-[Start](#start) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
+[Start](#start) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
 
 ## Start
 
@@ -44,6 +44,18 @@ Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after th
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.
+
+### The admin pages
+
+Open `http://localhost:3100/admin` and log in with `ADMIN_PASSWORD` from `.env`.
+
+- **To-do**: everything that needs a person, with a button to deal with it. It is worked out from the data each time, so an entry is gone once its cause is. Waiting buyers come first, then money at risk, then the rest.
+- **Orders**: each eSIM's status, and the profit with where every amount comes from. A delivered eSIM can be sent again, and a failed one bought again or as another product.
+- **Refunds**: decide website refunds, say which eSIM a Shopee or Lazada refund was for, and follow the provider's money back.
+
+There is one admin. The session is a signed cookie that lasts 12 hours, and that neither scripts nor other sites can use. QR codes and buyers' details appear on no admin page.
+
+To see the demo's orders there, run `npm run demo`, change `esim` to `esim_demo` at the end of `DATABASE_URL` in `.env`, and start the system again.
 
 ### The demo
 
@@ -127,7 +139,7 @@ The tests need the first three steps above. They run the real system on a real P
 | **Refunds** | Every state of a card, refund against purchase and delivery, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
 | **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
 | **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock |
-| **The edges** | Signatures, encryption, logs without personal data, and no QR code of a held or refunded card on any order page |
+| **The edges** | Signatures, encryption, logs without personal data, the admin's login, and no QR code of a held or refunded card on any page |
 
 After each test of orders and refunds, three things must hold: every eSIM the provider sold has exactly one cost row, no eSIM is on two cards, and no hidden QR code is shown. One more test runs the demo, twice.
 
@@ -248,6 +260,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | `docs/design.md` | The design, and why it is what it is |
 | `docs/listing-grouping.md` | Every listing, option and price, written by `npm run seed` |
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
+| `admin-ui/` | The admin pages, in React |
 | `demo/` | `npm run demo` |
 | `fake-server/` | The fake eSIM provider |
 | `prisma/` | Database schema, migrations, seed |

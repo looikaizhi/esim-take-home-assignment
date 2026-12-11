@@ -68,14 +68,17 @@ export class Refunds {
     await this.release(refund);
   }
 
-  /** What an admin needs to know first: whether each card was used, as the provider says now. */
-  async review(refundId: string): Promise<ReviewedCard[]> {
+  /**
+   * What an admin needs to know first: whether each card was used, as the provider says now. Of
+   * the refund's cards, and of these others of its order that it could be for instead.
+   */
+  async review(refundId: string, others: string[] = []): Promise<ReviewedCard[]> {
     const { order, items } = await this.database.refundCase.findUniqueOrThrow({
       where: { id: refundId },
       include: { items: true, order: { include: { items: { include: { units: true } } } } },
     });
     const paid = paidPerCard(order);
-    const cards = [...paid].filter(([cardId]) => items.some((item) => item.esimUnitId === cardId));
+    const cards = [...paid].filter(([cardId]) => others.includes(cardId) || items.some((item) => item.esimUnitId === cardId));
     const reviewed: ReviewedCard[] = [];
     for (const [cardId, amount] of cards) {
       const usage = await this.usage.check(cardId).catch(() => 'unclear' as const);

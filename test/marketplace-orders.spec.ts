@@ -152,7 +152,7 @@ describe('a marketplace order', () => {
     await app.pushed('SP1', '260115ABC');
 
     const [flagged] = await orders();
-    expect(flagged!.reviewNote).toBe('Items or quantities changed after payment: nothing was bought or refunded for the change');
+    expect(flagged!.reviewNote).toBe('Changed after payment, to 3 x SP1-CN-DAY-1GB-03D: nothing was bought or refunded for it');
     expect([flagged!.items[0]!.quantity, await db.esimUnit.count()]).toEqual([2, 2]);
 
     await app.platformHas('SP1', paid({ channelStatus: 'COMPLETED', items: [{ externalItemId: '1', sku: 'SP1-CN-DAY-1GB-03D', quantity: 3, unitPriceMyr: new Decimal('14.88') }] }));

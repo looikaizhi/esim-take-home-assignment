@@ -11,12 +11,14 @@ import { requireTestDatabase } from './test-database.js';
 
 export const testPricing = { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.00') };
 export const testWebsiteKey = 'test-website-key-of-32-characters';
+export const testAdminPassword = 'test-admin-password';
 export const testEncryption = { key: Buffer.alloc(32, 9).toString('base64'), version: 1 };
 
 export const testConfig = (databaseUrl = process.env.DATABASE_URL): Config => ({
   databaseUrl: requireTestDatabase(databaseUrl),
   port: 0,
   websiteApiKey: testWebsiteKey,
+  adminPassword: testAdminPassword,
   pricing: testPricing,
   provider: { baseUrl: 'http://127.0.0.1:1/openapi', accountId: 'TEST', secret: providerSecret },
   encryption: testEncryption,

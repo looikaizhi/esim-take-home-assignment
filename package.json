@@ -10,13 +10,14 @@
     "postinstall": "prisma generate",
     "db:up": "docker compose up -d --wait",
     "db:migrate": "prisma migrate deploy",
-    "seed": "npm run build && node dist/prisma/seed.js",
-    "build": "tsc -p tsconfig.build.json",
+    "seed": "npm run build:server && node dist/prisma/seed.js",
+    "build": "npm run build:server && vite build admin-ui --logLevel error",
+    "build:server": "tsc -p tsconfig.build.json",
     "start": "npm run build && node dist/src/main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "fake-server": "npm run build && node dist/fake-server/main.js",
-    "demo": "npm run build && node dist/demo/main.js"
+    "fake-server": "npm run build:server && node dist/fake-server/main.js",
+    "demo": "npm run build:server && node dist/demo/main.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
@@ -24,7 +25,10 @@
     "@nestjs/platform-express": "^12.6.3",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "antd": "^6.7.3",
     "prisma": "7.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "zod": "^4.6.7"
@@ -32,6 +36,8 @@
   "devDependencies": {
     "@nestjs/testing": "^12.6.3",
     "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "typescript": "6.0",

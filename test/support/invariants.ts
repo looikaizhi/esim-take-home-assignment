@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { expect } from 'vitest';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import { logIn } from './admin.js';
 import { runningApps } from './flow.js';
 
 /** Checked after every business test. */
@@ -29,6 +30,18 @@ export async function assertInvariants(
       if (!pageToken) continue;
       const page = await request(app.getHttpServer()).get(`/orders/${pageToken}`).expect(200);
       expect(page.text, `card ${card.id} is hidden`).not.toContain(card.lpa);
+    }
+  }
+
+  // No admin page shows any QR code: an admin has no use for one.
+  const lpas = cards.map((card) => card.lpa!);
+  if (lpas.length === 0) return;
+  const orders = await db.order.findMany({ select: { id: true } });
+  for (const app of runningApps) {
+    const admin = await logIn(app);
+    for (const path of ['orders', 'refunds?show=all', 'provider-refunds', 'todo', ...orders.map(({ id }) => `orders/${id}`)]) {
+      const page = await admin.get(path).expect(200);
+      for (const lpa of lpas) expect(page.text, `/admin/api/${path}`).not.toContain(lpa);
     }
   }
 }

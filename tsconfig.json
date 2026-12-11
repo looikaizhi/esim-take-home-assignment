@@ -10,7 +10,9 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx"
   },
-  "include": ["src", "prisma", "test", "fake-server", "demo", "*.config.ts"]
+  "include": ["src", "prisma", "test", "fake-server", "demo", "admin-ui", "*.config.ts"]
 }

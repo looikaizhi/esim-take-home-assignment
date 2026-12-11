@@ -9,19 +9,11 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
-import { z } from 'zod';
 import { RefundRefused } from '../../refunds/refund-refused.js';
+import { refundRequest } from '../../refunds/refund-request.js';
 import { Refunds, type RefundWithItems } from '../../refunds/refunds.js';
 import { Database } from '../../shared/database.js';
-
-const refundRequest = z.object({
-  requestId: z.string().min(1).max(64),
-  cards: z
-    .array(z.string().min(1))
-    .min(1)
-    .refine((cards) => new Set(cards).size === cards.length, 'a card can be picked once'),
-  reason: z.string().max(500).nullish(),
-});
+import { parseBody } from '../../shared/parse-body.js';
 
 /** A refund as its buyer sees it. */
 export function shownRefund(refund: RefundWithItems) {
@@ -49,11 +41,10 @@ export class OrderRefundsController {
       include: { items: { include: { units: { select: { id: true } } } } },
     });
     if (!order) throw new NotFoundException();
-    const parsed = refundRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(z.prettifyError(parsed.error));
+    const request = parseBody(refundRequest, body);
     const own = order.items.flatMap((item) => item.units.map((card) => card.id));
-    if (!parsed.data.cards.every((id) => own.includes(id))) throw new BadRequestException('No such card on this order');
-    return shownRefund(await orConflict(this.refunds.request(order.id, parsed.data)));
+    if (!request.cards.every((id) => own.includes(id))) throw new BadRequestException('No such card on this order');
+    return shownRefund(await orConflict(this.refunds.request(order.id, request)));
   }
 
   /** Takes a request back, while it is not decided. */

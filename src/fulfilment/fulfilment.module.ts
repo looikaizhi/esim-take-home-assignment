@@ -5,11 +5,12 @@ import { DeliveryJob } from './delivery-job.js';
 import { ProviderEventsJob } from './provider-events-job.js';
 import { PurchaseAdmin } from './purchase-admin.js';
 import { PurchaseJob } from './purchase-job.js';
+import { Resend } from './resend.js';
 import { PurchaseOutcomes } from './purchase-outcomes.js';
 
 @Module({
   imports: [ProviderModule, MarketplaceModule],
-  providers: [PurchaseOutcomes, PurchaseJob, ProviderEventsJob, DeliveryJob, PurchaseAdmin],
-  exports: [PurchaseAdmin],
+  providers: [PurchaseOutcomes, PurchaseJob, ProviderEventsJob, DeliveryJob, PurchaseAdmin, Resend],
+  exports: [PurchaseAdmin, Resend],
 })
 export class FulfilmentModule {}

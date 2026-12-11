@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductSync } from '../src/catalog/product-sync.js';
 import { PricePublishJob } from '../src/pricing/price-publish-job.js';
 import { PriceRefused, PricingAdmin } from '../src/pricing/pricing-admin.js';
-import { PricingIssues } from '../src/pricing/pricing-issues.js';
+import { PricingIssues, type PricingIssue } from '../src/pricing/pricing-issues.js';
 import { Decimal } from '../src/shared/money.js';
 import { catalogueOf, seedProducts, shortTrip } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
@@ -194,15 +194,22 @@ describe('prices', () => {
     await app.publish();
 
     expect(await published('SP1-CN-DAY-1GB-01D', 'SP1-CN-DAY-1GB-02D', 'SP2-CN-DAY-1GB-01D')).toEqual(['6.60', '9.84', '5.70']);
-    expect((await app.issues()).filter((i) => i.kind === 'paused')).toEqual([
-      {
-        kind: 'paused',
-        shopCode: 'SP1',
-        listingCode: LISTING,
-        sku: null,
-        detail: 'Shopee listing CN-DAY-1-3GB-01-03D: its highest price, RM 44.00, is more than 7 × its lowest, RM 5.70',
-      },
+    const [{ options, ...paused }, ...others] = (await app.issues()).filter((i) => i.kind === 'paused') as [PricingIssue];
+    expect(others).toEqual([]);
+    expect(options.map((o) => [o.sku, o.priceMyr]).sort()).toEqual([
+      ['SP1-CN-DAY-1GB-01D', '5.70'],
+      ['SP1-CN-DAY-1GB-02D', '10.20'],
+      ['SP1-CN-DAY-1GB-03D', '14.88'],
+      ['SP1-CN-DAY-3GB-03D', '44.00'],
     ]);
+    expect(paused).toEqual({
+      kind: 'paused',
+      shopCode: 'SP1',
+      listingId: expect.any(String),
+      listingCode: LISTING,
+      sku: null,
+      detail: 'Shopee listing CN-DAY-1-3GB-01-03D: its highest price, RM 44.00, is more than 7 × its lowest, RM 5.70',
+    });
   });
 
   it('are flagged when what is left after the channel fee is below the cost', async () => {
@@ -210,10 +217,19 @@ describe('prices', () => {
     await app.publish();
 
     // RM 4.50 less Shopee's 18% is RM 3.69, below the cost of USD 1.10 x 4.00 = RM 4.40.
-    await app.pricing.setOverride((await variation('SP1-CN-DAY-1GB-01D')).id, '4.50');
+    const { id } = await variation('SP1-CN-DAY-1GB-01D');
+    await app.pricing.setOverride(id, '4.50');
 
     expect((await app.issues()).filter((i) => i.kind === 'below-cost')).toEqual([
-      { kind: 'below-cost', shopCode: 'SP1', listingCode: LISTING, sku: 'SP1-CN-DAY-1GB-01D', detail: 'RM 3.69 after the fee, cost RM 4.40' },
+      {
+        kind: 'below-cost',
+        shopCode: 'SP1',
+        listingId: expect.any(String),
+        listingCode: LISTING,
+        sku: 'SP1-CN-DAY-1GB-01D',
+        detail: 'RM 3.69 after the fee, cost RM 4.40',
+        options: [{ variationId: id, sku: 'SP1-CN-DAY-1GB-01D', priceMyr: '4.50' }],
+      },
     ]);
   });
 });

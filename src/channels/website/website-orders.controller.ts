@@ -1,8 +1,9 @@
-import { BadRequestException, Body, ConflictException, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { OrderIntake } from '../../orders/order-intake.js';
 import { Database } from '../../shared/database.js';
 import { parseMoney } from '../../shared/money.js';
+import { parseBody } from '../../shared/parse-body.js';
 import { WebsiteKeyGuard } from './website-key.guard.js';
 import { websiteShop } from './website-shop.js';
 
@@ -59,9 +60,7 @@ export class WebsiteOrdersController {
   @Post()
   @HttpCode(200)
   async place(@Body() body: unknown) {
-    const parsed = paidOrder.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(z.prettifyError(parsed.error));
-    const { orderId, placedAt, paidAt, totalPaidMyr, items, buyer } = parsed.data;
+    const { orderId, placedAt, paidAt, totalPaidMyr, items, buyer } = parseBody(paidOrder, body);
     const { order, changedAfterPayment } = await this.intake.receive(await websiteShop(this.database), {
       externalOrderId: orderId,
       status: 'PAID', // the website calls us only once the buyer has paid

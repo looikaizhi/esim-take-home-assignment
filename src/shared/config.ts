@@ -18,6 +18,7 @@ const variables = z.object({
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must start with postgresql://'),
   PORT: z.string().regex(/^\d+$/, 'must be a whole number').transform(Number).pipe(z.number().max(65535)),
   WEBSITE_API_KEY: z.string().min(32, 'must be at least 32 characters'),
+  ADMIN_PASSWORD: z.string().min(12, 'must be at least 12 characters'),
   PRICE_MARKUP: positiveNumber,
   USD_TO_MYR: positiveNumber,
   PROVIDER_BASE_URL: z.url({ protocol: /^https?$/ }),
@@ -35,6 +36,7 @@ export abstract class Config {
   abstract readonly databaseUrl: string;
   abstract readonly port: number;
   abstract readonly websiteApiKey: string;
+  abstract readonly adminPassword: string;
   abstract readonly pricing: Pricing;
   abstract readonly provider: {
     baseUrl: string;
@@ -63,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrl: DATABASE_URL,
     port: PORT,
     websiteApiKey: WEBSITE_API_KEY,
+    adminPassword: result.data.ADMIN_PASSWORD,
     pricing: { markup: PRICE_MARKUP, usdToMyr: USD_TO_MYR },
     provider: {
       baseUrl: result.data.PROVIDER_BASE_URL.replace(/\/+$/, ''),

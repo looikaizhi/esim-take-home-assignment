@@ -1,5 +1,5 @@
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
-import { planName } from '../../catalog/listing-text.js';
+import { planNames } from '../../catalog/plan-names.js';
 import { byItemId, cardLabels } from '../../orders/card-labels.js';
 import type { EsimUnit, RefundCase, RefundItem } from '../../generated/prisma/client.js';
 import { Database } from '../../shared/database.js';
@@ -30,24 +30,17 @@ export class OrderPageController {
     // A wrong token and a missing order get the same answer.
     if (!order) throw new NotFoundException();
 
-    const codes = order.items.flatMap((item) => (item.productCode ? [item.productCode] : []));
-    const products = new Map(
-      (await this.database.providerProduct.findMany({ where: { productCode: { in: codes } } })).map((p) => [
-        p.productCode,
-        p,
-      ]),
-    );
+    const plans = await planNames(this.database, order.items.map((item) => item.productCode));
     const labels = cardLabels(order.items);
 
     return {
       orderId: order.externalOrderId,
       cards: order.items.sort(byItemId).flatMap((item) => {
-        const product = item.productCode ? products.get(item.productCode) : undefined;
         return item.units.map((card) => {
           const shown = {
             id: card.id,
             card: labels.get(card.id)!,
-            plan: product ? planName(product) : 'Unknown plan',
+            plan: plans.get(item.productCode ?? '') ?? 'Unknown plan',
           };
           const status = shownStatus(card);
           if (status !== 'ready') return { ...shown, status };

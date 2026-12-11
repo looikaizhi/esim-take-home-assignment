@@ -1,13 +1,12 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { planName } from '../catalog/listing-text.js';
-import { Marketplaces, type DeliverableCard } from '../channels/marketplace.js';
+import { Marketplaces } from '../channels/marketplace.js';
 import type { Shop } from '../generated/prisma/client.js';
-import { cardLabels } from '../orders/card-labels.js';
 import { lockOrder } from '../orders/lock-order.js';
 import { cardRefund, noRefund } from '../refunds/card-refund.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
+import { deliverableCard } from './deliverable-card.js';
 
 /**
  * Delivers each card as soon as it is issued, then marks an order shipped once at least one card
@@ -59,8 +58,10 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
         include: { items: { include: { units: true } } },
       });
       const unit = order.items.flatMap((item) => item.units).find((u) => u.id === cardId);
-      if (unit?.status !== 'ISSUED' || !unit.lpa || !unit.latestActivationAt) return null;
+      if (unit?.status !== 'ISSUED') return null;
       if (await cardRefund(tx, cardId)) return null;
+      const deliverable = await deliverableCard(tx, order.items, unit);
+      if (!deliverable) return null;
       const now = this.clock.now();
       if (shop.channel === 'WEBSITE') {
         // The website delivers by showing the card on the buyer's order page: nothing to send.
@@ -68,16 +69,6 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
         return null;
       }
       if (!unit.deliveryStartedAt) await tx.esimUnit.update({ where: { id: cardId }, data: { deliveryStartedAt: now } });
-      const item = order.items.find((i) => i.id === unit.orderItemId)!;
-      const product = item.productCode
-        ? await tx.providerProduct.findUnique({ where: { productCode: item.productCode } })
-        : null;
-      const deliverable: DeliverableCard = {
-        label: cardLabels(order.items).get(cardId)!,
-        plan: product ? planName(product) : item.sellerSku,
-        latestActivationAt: unit.latestActivationAt,
-        lpa: unit.lpa,
-      };
       return { deliverable, externalOrderId: order.externalOrderId };
     });
     if (!card) return;
