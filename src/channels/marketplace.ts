@@ -1,6 +1,7 @@
 import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
 import type { Decimal } from '../shared/money.js';
 import type { ChannelOrder } from '../orders/channel-order.js';
+import type { ChannelSettlement } from '../finance/channel-settlement.js';
 import type { ChannelRefund } from '../refunds/channel-refund.js';
 
 /** What we need from Shopee or Lazada, in our own words. Their field names stay behind it. */
@@ -11,6 +12,8 @@ export interface MarketplaceAdapter {
   fetchOrder(shop: Shop, externalOrderId: string): Promise<ChannelOrder | null>;
   /** Every refund of the order, as it is now. */
   fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]>;
+  /** The order's money so far; null while the platform has reported none. */
+  fetchSettlement(shop: Shop, externalOrderId: string): Promise<ChannelSettlement | null>;
   /** Sends the buyer a card through the platform chat. */
   sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void>;
   markShipped(shop: Shop, externalOrderId: string): Promise<void>;

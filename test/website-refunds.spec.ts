@@ -16,8 +16,9 @@ const threeCards = { ...oneCard, orderId: 'W2001', totalPaidMyr: '44.64', items:
 
 const cards = () => cardsOf(db);
 const statuses = async () => (await cards()).map((c) => c.status);
+/** Without what the buyer paid, which test/order-profit.spec.ts covers. */
 const ledger = async () =>
-  (await db.financeEntry.findMany({ orderBy: [{ label: 'asc' }, { id: 'asc' }] })).map((e) => [
+  (await db.financeEntry.findMany({ where: { label: { notIn: ['Buyer paid', 'Gateway fee'] } }, orderBy: [{ label: 'asc' }, { id: 'asc' }] })).map((e) => [
     e.label,
     e.amount.toFixed(2),
     e.currency,

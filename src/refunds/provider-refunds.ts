@@ -7,16 +7,42 @@ import { Database } from '../shared/database.js';
 import { roundMoney, type Decimal } from '../shared/money.js';
 import { amountOrRefuse, RefundRefused } from './refund-refused.js';
 
+export type ProviderRefundState = 'not requested' | 'waiting' | 'recorded';
+
 /**
  * How far we are in getting the provider's money back for a refunded card: null when there is
  * nothing to ask for. "recorded" with 0 means that nothing came back.
  */
 export function providerRefundState(
   item: RefundItem & { refundCase: RefundCase; esimUnit: EsimUnit },
-): 'not requested' | 'waiting' | 'recorded' | null {
+): ProviderRefundState | null {
   if (item.refundCase.status !== 'APPROVED' || item.esimUnit.status !== 'REFUNDED') return null;
   if (item.providerRefundUsd !== null) return 'recorded';
   return item.providerRequestedAt ? 'waiting' : 'not requested';
+}
+
+/** The ledger row of what the provider credited for an extra eSIM. */
+const extraRefundRef = (attemptId: string) => `extra-refund:${attemptId}`;
+
+/** eSIMs of these cards that we paid for in vain, and whose Provider Refund is not recorded yet. */
+export function awaitedProviderRefunds(
+  cards: (EsimUnit & { refundItems: (RefundItem & { refundCase: RefundCase })[]; attempts: ProviderOrder[] })[],
+  ledger: { ref: string }[],
+): AwaitedProviderRefund[] {
+  return cards.flatMap((card) => {
+    const refunded = card.refundItems.map((item) => providerRefundState({ ...item, esimUnit: card }));
+    const extra = card.attempts
+      .filter((attempt) => attempt.status === 'EXTRA' && !ledger.some((entry) => entry.ref === extraRefundRef(attempt.id)))
+      .map(() => 'not requested' as const);
+    return [...refunded, ...extra].flatMap((state) =>
+      state === null || state === 'recorded' ? [] : [{ cardId: card.id, state }],
+    );
+  });
+}
+
+export interface AwaitedProviderRefund {
+  cardId: string;
+  state: Exclude<ProviderRefundState, 'recorded'>;
 }
 
 /** The provider has no refund API: an admin asks by hand, and records here what came back. */
@@ -63,7 +89,7 @@ export class ProviderRefunds {
       const attempt = await lockAttempt(tx, { id: attemptId });
       if (attempt.status !== 'EXTRA') throw new RefundRefused(`Attempt ${attemptId} bought no extra eSIM`);
       const card = await tx.esimUnit.findUniqueOrThrow({ where: { id: attempt.esimUnitId }, include: { orderItem: true } });
-      await credit(tx, `extra-refund:${attemptId}`, card.orderItem.orderId, attempt, amount, this.clock.now());
+      await credit(tx, extraRefundRef(attemptId), card.orderItem.orderId, attempt, amount, this.clock.now());
     });
   }
 

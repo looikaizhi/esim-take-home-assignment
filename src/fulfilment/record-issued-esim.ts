@@ -1,8 +1,7 @@
 import type { Prisma } from '../generated/prisma/client.js';
 import type { IssuedEsim } from '../provider/provider-gateway.js';
 import { cardRefund } from '../refunds/card-refund.js';
-import { roundMoney } from '../shared/money.js';
-import { lockAttempt } from './attempts.js';
+import { esimCost, lockAttempt } from './attempts.js';
 
 /**
  * An attempt of ours bought an eSIM. Its cost is recorded first, whatever state the attempt or its
@@ -32,7 +31,7 @@ export async function recordIssuedEsim(
         amount: attempt.netPriceUsd.neg(),
         currency: 'USD',
         fxRate: attempt.fxRate,
-        amountMyr: roundMoney(attempt.netPriceUsd.times(attempt.fxRate)).neg(),
+        amountMyr: esimCost(attempt).neg(),
         occurredAt: now,
       },
     ],

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type Order, type OrderItem, type Shop } from '../generated/prisma/client.js';
+import { reopenSettlement } from '../finance/reopen-settlement.js';
+import { recordWebsiteIncome } from '../finance/website-income.js';
 import { createAttempt } from '../fulfilment/attempts.js';
 import { cancelOrder } from '../refunds/cancel-order.js';
 import { Clock } from '../shared/clock.js';
@@ -76,7 +78,7 @@ export class OrderIntake {
       include: { items: true },
     });
     await this.keepBuyerDetails(tx, shop, created, order);
-    if (order.status === 'PAID') await this.addCards(tx, created.items);
+    if (order.status === 'PAID') await this.onPaid(tx, shop, created);
     return created;
   }
 
@@ -95,7 +97,10 @@ export class OrderIntake {
         where: { id: saved.id, cancelledAt: null },
         data: { cancelledAt: now, channelStatus: order.channelStatus },
       });
-      if (cancelled.count > 0) await cancelOrder(tx, saved.id, now);
+      if (cancelled.count > 0) {
+        await cancelOrder(tx, saved.id, now);
+        await reopenSettlement(tx, saved.id);
+      }
       return unchanged;
     }
     if (!saved.paidAt) {
@@ -111,7 +116,7 @@ export class OrderIntake {
         },
         include: { items: true },
       });
-      if (order.status === 'PAID') await this.addCards(tx, updated.items);
+      if (order.status === 'PAID') await this.onPaid(tx, shop, updated);
       return { order: updated, changedAfterPayment: false };
     }
     const strict = shop.channel === 'WEBSITE';
@@ -164,9 +169,15 @@ export class OrderIntake {
     }));
   }
 
-  private async addCards(tx: Prisma.TransactionClient, items: OrderItem[]): Promise<void> {
+  /** A card for each unit; and on the website, where we are the ones paid, the income. */
+  private async onPaid(tx: Prisma.TransactionClient, shop: Shop, order: Order & { items: OrderItem[] }): Promise<void> {
+    if (shop.channel === 'WEBSITE') {
+      const { id, buyerPaidMyr, paidAt } = order;
+      if (!buyerPaidMyr || !paidAt) throw new Error(`Website order ${id} came without its payment`);
+      await recordWebsiteIncome(tx, { id, paid: buyerPaidMyr, paidAt }, this.config.feeRates.WEBSITE);
+    }
     const now = this.clock.now();
-    for (const item of items) {
+    for (const item of order.items) {
       const cards = await tx.esimUnit.createManyAndReturn({
         data: Array.from({ length: item.quantity }, (_, index) => ({ orderItemId: item.id, seq: index + 1 })),
       });

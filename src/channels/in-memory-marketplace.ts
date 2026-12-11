@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
 import type { ChannelOrder } from '../orders/channel-order.js';
+import type { ChannelSettlement } from '../finance/channel-settlement.js';
 import type { ChannelRefund } from '../refunds/channel-refund.js';
 import { chatMessage } from './chat-message.js';
 import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type VariationPrice } from './marketplace.js';
@@ -11,6 +12,7 @@ import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type Varia
  */
 export class InMemoryMarketplace implements MarketplaceAdapter {
   private readonly orders = new Map<string, { order: ChannelOrder; refunds: ChannelRefund[]; updatedAt: Date }>();
+  private readonly settlements = new Map<string, ChannelSettlement>();
   readonly polls: { shopCode: string; from: Date; to: Date }[] = [];
   readonly messages: { shopCode: string; externalOrderId: string; text: string }[] = [];
   readonly shipped: { shopCode: string; externalOrderId: string }[] = [];
@@ -20,6 +22,11 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
   /** The platform now holds this version of the order and its refunds, last changed at updatedAt. */
   put(shop: Shop, order: ChannelOrder, updatedAt: Date, refunds: ChannelRefund[]): void {
     this.orders.set(`${shop.id}|${order.externalOrderId}`, { order, refunds, updatedAt });
+  }
+
+  /** The platform now reports this money for the order. */
+  settle(shop: Shop, externalOrderId: string, settlement: ChannelSettlement): void {
+    this.settlements.set(`${shop.id}|${externalOrderId}`, settlement);
   }
 
   async listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]> {
@@ -35,6 +42,10 @@ export class InMemoryMarketplace implements MarketplaceAdapter {
 
   async fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]> {
     return this.orders.get(`${shop.id}|${externalOrderId}`)?.refunds ?? [];
+  }
+
+  async fetchSettlement(shop: Shop, externalOrderId: string): Promise<ChannelSettlement | null> {
+    return this.settlements.get(`${shop.id}|${externalOrderId}`) ?? null;
   }
 
   async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {

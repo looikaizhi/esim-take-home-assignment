@@ -181,7 +181,7 @@ describe('a refusal', () => {
     await app.notify(provider.issuedWebhook(second.idempotencyKey));
 
     expect(provider.calls[1]!.productCode).toBe(china.dayPass1Gb4Days);
-    const [cost] = await db.financeEntry.findMany();
+    const [cost] = await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' } });
     // The new product's cost: USD 2.88 x 4.00
     expect([cost!.amount.toFixed(2), cost!.amountMyr.toFixed(2)]).toEqual(['-2.88', '-11.52']);
   });
@@ -248,7 +248,7 @@ describe('buying once', () => {
     expect([after.status, after.lpa]).toEqual(['DELIVERED', provider.sales.get(second!.idempotencyKey)!.lpa]);
     expect(after.attempts.map((a) => a.status)).toEqual(['EXTRA', 'ISSUED']);
     // Both eSIMs were paid for: USD 2.48 x 4.00 each.
-    const ledger = await db.financeEntry.findMany({ orderBy: { ref: 'asc' } });
+    const ledger = await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' }, orderBy: { ref: 'asc' } });
     expect(ledger.map((e) => [e.ref, e.esimUnitId, e.amount.toFixed(2), e.amountMyr.toFixed(2)]).sort()).toEqual(
       [
         [`esim-cost:${first!.id}`, after.id, '-2.48', '-9.92'],
@@ -307,7 +307,7 @@ describe('buying once', () => {
     const after = await card();
     expect(after.attempts.map((a) => a.status)).toEqual(['ISSUED', 'EXTRA']);
     expect([after.status, after.lpa]).toEqual(['DELIVERED', provider.sales.get(firstKey)!.lpa]);
-    expect(await db.financeEntry.count()).toBe(2);
+    expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(2);
   });
 
   it('ignores a failure notice that comes after the eSIM', async () => {

@@ -1,0 +1,120 @@
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Marketplaces } from '../channels/marketplace.js';
+import { lockOrder } from '../orders/lock-order.js';
+import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
+import { Clock } from '../shared/clock.js';
+import { Database } from '../shared/database.js';
+import type { ChannelSettlement } from './channel-settlement.js';
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+/** How long a platform can take to correct its money after a refund. */
+const CORRECTED_WITHIN = 30 * DAY;
+/** Orders read in one run, so that other jobs get their turn. */
+const BATCH = 20;
+
+/**
+ * Once a day, reads the platform's money for every paid Shopee and Lazada order that is not
+ * settled, or was refunded in the last 30 days: a platform corrects its figures after a refund.
+ */
+@Injectable()
+export class SettlementJob implements BackgroundJob, OnModuleInit {
+  readonly name = 'settlements';
+  private readonly logger = new Logger(SettlementJob.name);
+  private toRead: string[] = [];
+  private nextListAt = 0;
+  private nextRunAt = 0;
+
+  constructor(
+    private readonly database: Database,
+    private readonly clock: Clock,
+    private readonly marketplaces: Marketplaces,
+    private readonly loop: BackgroundLoop,
+  ) {}
+
+  onModuleInit(): void {
+    this.loop.add(this);
+  }
+
+  async runOnce(): Promise<void> {
+    const now = this.clock.now().getTime();
+    if (now < this.nextRunAt) return;
+    if (now >= this.nextListAt) {
+      this.toRead = await this.due();
+      this.nextListAt = now + DAY;
+    }
+    for (let count = 0; count < BATCH; count++) {
+      const orderId = this.toRead.shift();
+      if (!orderId) return;
+      try {
+        await this.read(orderId);
+      } catch (error) {
+        // Read again tomorrow. The others wait a minute: every job waits for this one, and a
+        // platform that is down would take as long again for each of them.
+        this.logger.error(`Reading the settlement of order ${orderId} failed (${error instanceof Error ? error.name : 'unknown'})`);
+        this.nextRunAt = now + MINUTE;
+        return;
+      }
+    }
+  }
+
+  private async due(): Promise<string[]> {
+    const orders = await this.database.order.findMany({
+      where: {
+        paidAt: { not: null },
+        shop: { channel: { in: ['SHOPEE', 'LAZADA'] } },
+        OR: [{ settledAt: null }, { refundCases: { some: this.lately() } }],
+      },
+      orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    return orders.map((order) => order.id);
+  }
+
+  private async read(orderId: string): Promise<void> {
+    const order = await this.database.order.findUniqueOrThrow({ where: { id: orderId }, include: { shop: true } });
+    const settlement = await this.marketplaces.adapterFor(order.shop.channel).fetchSettlement(order.shop, order.externalOrderId);
+    if (settlement) await this.save(orderId, settlement);
+  }
+
+  /** Refunds whose effect a platform may not have reported yet. */
+  private lately() {
+    return { status: 'APPROVED', decidedAt: { gt: new Date(this.clock.now().getTime() - CORRECTED_WITHIN) } } as const;
+  }
+
+  /**
+   * A corrected amount updates its own row, and one the platform no longer reports becomes 0.
+   * For 30 days after a refund, figures still the same as before it are not taken for final.
+   */
+  private async save(orderId: string, { entries, complete }: ChannelSettlement): Promise<void> {
+    await this.database.$transaction(async (tx) => {
+      await lockOrder(tx, orderId);
+      const prefix = `settlement:${orderId}:`;
+      const saved = async () => {
+        const rows = await tx.financeEntry.findMany({ where: { ref: { startsWith: prefix } }, orderBy: { ref: 'asc' } });
+        return rows.map((row) => `${row.ref} ${row.amountMyr.toFixed(2)}`).join();
+      };
+      const before = await saved();
+      await tx.financeEntry.updateMany({
+        where: { ref: { startsWith: prefix, notIn: entries.map(({ id }) => prefix + id) } },
+        data: { amount: 0, amountMyr: 0 },
+      });
+      for (const { id, label, amountMyr, at } of entries) {
+        const ref = prefix + id;
+        const money = { label, amount: amountMyr, amountMyr, occurredAt: at };
+        await tx.financeEntry.upsert({
+          where: { ref },
+          create: { ref, orderId, source: 'CHANNEL', currency: 'MYR', ...money },
+          update: money,
+        });
+      }
+      const { settledAt } = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      const uncorrected = !settledAt && before !== '' && before === (await saved());
+      if (complete && uncorrected && (await tx.refundCase.count({ where: { orderId, ...this.lately() } })) > 0) return;
+      await tx.order.update({
+        where: { id: orderId },
+        data: { settledAt: complete ? (settledAt ?? this.clock.now()) : null },
+      });
+    });
+  }
+}

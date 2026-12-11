@@ -77,7 +77,7 @@ describe('a website order', () => {
     });
 
     // Each card's cost: USD x 4.00, at the rate saved when the order arrived.
-    const ledger = await db.financeEntry.findMany();
+    const ledger = await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' } });
     const row = (cardId: string) => {
       const e = ledger.find((entry) => entry.esimUnitId === cardId)!;
       return [e.source, e.label, e.amount.toFixed(2), e.currency, e.fxRate?.toFixed(2), e.amountMyr.toFixed(2)];
@@ -193,7 +193,7 @@ describe('a website order', () => {
 
     expect(await db.inboundEvent.count()).toBe(3);
     expect(await db.inboundEvent.count({ where: { processedAt: null } })).toBe(0);
-    expect(await db.financeEntry.count()).toBe(1);
+    expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(1);
     const card = (await cards())[0]!;
     expect([card.status, card.iccid, card.deliveredAt]).toEqual(['DELIVERED', delivered.iccid, delivered.deliveredAt]);
   });
@@ -211,7 +211,7 @@ describe('a website order', () => {
 
     const after = (await cards())[0]!;
     expect([after.status, after.iccid, after.attempts[0]!.status]).toEqual(['CANCELLED', null, 'EXTRA']);
-    const [cost] = await db.financeEntry.findMany();
+    const [cost] = await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' } });
     expect([cost!.esimUnitId, cost!.amount.toFixed(2), cost!.amountMyr.toFixed(2)]).toEqual([card!.id, '-2.48', '-9.92']);
   });
 });

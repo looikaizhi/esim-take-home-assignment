@@ -48,7 +48,7 @@ describe('with the fake provider server', () => {
       { id: expect.any(String), card: 'Card 1 of 1', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale!.iccid, lpa: sale!.lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
     ]);
     // USD 2.48 x 4.00
-    const ledger = await db.financeEntry.findMany();
+    const ledger = await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' } });
     expect(ledger.map((e) => [e.source, e.amount.toFixed(2), e.currency, e.amountMyr.toFixed(2)])).toEqual([
       ['PROVIDER_COST', '-2.48', 'USD', '-9.92'],
     ]);
@@ -115,7 +115,7 @@ describe('with the fake provider server', () => {
     await app.events();
 
     expect(await db.inboundEvent.count()).toBe(3);
-    expect(await db.financeEntry.count()).toBe(1);
+    expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(1);
   });
 
   it('finds the eSIM itself when the provider never notifies', async () => {

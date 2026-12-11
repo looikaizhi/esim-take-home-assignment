@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { reopenSettlement } from '../finance/reopen-settlement.js';
 import type { EsimUnit, Order, OrderItem, Prisma, RefundStatus } from '../generated/prisma/client.js';
 import { byItemId } from '../orders/card-labels.js';
 import { flagForReview } from '../orders/flag-for-review.js';
@@ -102,6 +103,8 @@ export class ChannelRefunds {
     const where = { orderId: order.id, externalRefundId: refund.externalRefundId };
     const saved = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } });
     const said = { status: refund.status, reason: refund.reason, buyerRefundMyr: refund.totalMyr };
+    const sameTotal = saved?.buyerRefundMyr?.toFixed(2) === refund.totalMyr?.toFixed(2);
+    if (refund.status === 'APPROVED' && (saved?.status !== 'APPROVED' || !sameTotal)) await reopenSettlement(tx, order.id);
     if (order.cancelledAt) {
       if (saved?.status === 'APPROVED' && refund.status === 'APPROVED' && refund.totalMyr) {
         await tx.refundCase.update({ where: { id: saved.id }, data: { buyerRefundMyr: refund.totalMyr } });

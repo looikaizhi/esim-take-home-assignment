@@ -9,6 +9,8 @@ import { DeliveryJob } from '../../src/fulfilment/delivery-job.js';
 import { ProviderEventsJob } from '../../src/fulfilment/provider-events-job.js';
 import { PurchaseAdmin } from '../../src/fulfilment/purchase-admin.js';
 import { PurchaseJob } from '../../src/fulfilment/purchase-job.js';
+import { Profits } from '../../src/finance/profits.js';
+import { SettlementJob } from '../../src/finance/settlement-job.js';
 import type { Channel, PrismaClient, Shop } from '../../src/generated/prisma/client.js';
 import { BuyerDetailsPurgeJob } from '../../src/orders/buyer-details-purge-job.js';
 import { ChannelRefunds } from '../../src/refunds/channel-refunds.js';
@@ -66,6 +68,8 @@ export async function startFlow(provider: ProviderGateway) {
     channelRefunds: started.app.get(ChannelRefunds),
     providerRefunds: started.app.get(ProviderRefunds),
     stoppedCards: () => started.app.get(StoppedCardsJob).runOnce(),
+    settlements: () => started.app.get(SettlementJob).runOnce(),
+    profits: started.app.get(Profits),
     purgeBuyerDetails: () => started.app.get(BuyerDetailsPurgeJob).runOnce(),
     /** Sends the provider's webhook for this key and acts on it. */
     async notify(raw: string) {

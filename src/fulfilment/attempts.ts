@@ -1,6 +1,6 @@
 import type { Prisma, ProviderOrder } from '../generated/prisma/client.js';
 import { lockOrder } from '../orders/lock-order.js';
-import type { Decimal } from '../shared/money.js';
+import { roundMoney, type Decimal } from '../shared/money.js';
 
 /**
  * A new purchase attempt for a card, with a new idempotency key. The card must have no live
@@ -29,6 +29,11 @@ export async function createAttempt(
       nextRunAt,
     },
   });
+}
+
+/** What an attempt's eSIM costs us, in MYR. */
+export function esimCost(attempt: { netPriceUsd: Decimal; fxRate: Decimal }): Decimal {
+  return roundMoney(attempt.netPriceUsd.times(attempt.fxRate));
 }
 
 /** Takes the order lock for an attempt's order, then reads the attempt again. */
