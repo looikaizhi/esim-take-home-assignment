@@ -1,6 +1,7 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import type { ProviderOrder } from '../generated/prisma/client.js';
 import { ProviderGateway, type CreateOrderResult } from '../provider/provider-gateway.js';
+import { cardRefund, noRefund } from '../refunds/card-refund.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
@@ -33,7 +34,12 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
 
   async runOnce(): Promise<void> {
     const due = await this.database.providerOrder.findMany({
-      where: { status: { in: ['PENDING', 'SUBMITTED'] }, nextRunAt: { lte: this.clock.now() } },
+      where: {
+        status: { in: ['PENDING', 'SUBMITTED'] },
+        nextRunAt: { lte: this.clock.now() },
+        // One not sent yet waits while its card has a refund; rejected, it is due again by itself.
+        OR: [{ tries: { gt: 0 } }, { esimUnit: noRefund }],
+      },
       orderBy: [{ nextRunAt: 'asc' }, { channelOrderNo: 'asc' }],
       select: { id: true, status: true },
       take: 50,
@@ -45,8 +51,10 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
   }
 
   private async buy(id: string): Promise<void> {
-    const attempt = await this.claim(id);
-    if (!attempt) return;
+    const claimed = await this.claim(id);
+    if (!claimed) return;
+    const { attempt, unwanted } = claimed;
+    if (unwanted) return this.lookUpUnwanted(attempt);
     // Outside any transaction. The key was saved with the attempt, before this call.
     const answer = await this.provider.createOrder({
       productCode: attempt.productCode,
@@ -59,12 +67,16 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
   /**
    * Moves the card to PURCHASING and the attempt's next run 2 minutes ahead, and commits: if the
    * process dies during the call, the attempt is due again by itself, with the same key. Returns
-   * null when someone else took the attempt, or the card no longer needs buying.
+   * null when someone else took the attempt, or the card no longer needs buying. A card that is
+   * unwanted, because its order is cancelled or it has a refund, buys nothing more; an attempt
+   * already sent comes back to be looked up, since an eSIM it bought must have its cost recorded.
    */
-  private claim(id: string): Promise<ProviderOrder | null> {
+  private claim(id: string): Promise<{ attempt: ProviderOrder; unwanted: boolean } | null> {
     return this.database.$transaction(async (tx) => {
       const attempt = await lockAttempt(tx, { id });
       const now = this.clock.now();
+      const refund = await cardRefund(tx, attempt.esimUnitId);
+      if (refund && attempt.tries === 0) return null;
       const taken = await tx.providerOrder.updateMany({
         where: { id, status: 'PENDING', nextRunAt: { lte: now } },
         data: {
@@ -76,8 +88,6 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       });
       if (taken.count === 0) return null;
 
-      // A cancelled order buys nothing more. A purchase already sent is still followed with its
-      // key: it may have bought an eSIM, whose cost must be recorded.
       const cancelled = await tx.order.count({
         where: { cancelledAt: { not: null }, items: { some: { units: { some: { id: attempt.esimUnitId } } } } },
       });
@@ -92,8 +102,26 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
         await tx.providerOrder.update({ where: { id }, data: { nextRunAt: null } });
         return null;
       }
-      return tx.providerOrder.findUniqueOrThrow({ where: { id } });
+      const claimed = await tx.providerOrder.findUniqueOrThrow({ where: { id } });
+      return { attempt: claimed, unwanted: refund !== null || cancelled > 0 };
     });
+  }
+
+  /**
+   * Asks about a purchase nobody wants any more. Sending it again, even with its own key, could
+   * buy an eSIM that the first call never bought. Counts as a try, and an admin decides in the end.
+   */
+  private async lookUpUnwanted(attempt: ProviderOrder): Promise<void> {
+    let found;
+    try {
+      found = await this.provider.findOrder(attempt.channelOrderNo);
+    } catch {
+      found = null; // cannot tell
+    }
+    if (found) return this.outcomes.found(attempt.id, found);
+    if (attempt.tries >= MAX_UNKNOWN_TRIES) {
+      await this.database.providerOrder.updateMany({ where: { id: attempt.id, status: 'PENDING' }, data: { nextRunAt: null } });
+    }
   }
 
   private async save(attempt: ProviderOrder, answer: CreateOrderResult): Promise<void> {

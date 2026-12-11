@@ -123,7 +123,7 @@ describe('a marketplace order', () => {
     expect([await db.esimUnit.count(), provider.calls.length]).toEqual([0, 0]);
   });
 
-  it('stops buying its cards when it is cancelled after payment, but follows a purchase already sent', async () => {
+  it('stops buying its cards when it is cancelled after payment, but looks up a purchase already sent', async () => {
     const app = await start();
     await app.platformHas('SP1', paid());
     await app.pushed('SP1', '260115ABC');
@@ -140,11 +140,10 @@ describe('a marketplace order', () => {
 
     app.clock.advance(2 * MINUTE);
     await app.purchases();
-    await app.notify(provider.issuedWebhook(provider.calls[0]!.idempotencyKey));
     await app.deliveries();
 
-    const key = provider.calls[0]!.idempotencyKey;
-    expect(provider.calls.map((c) => c.idempotencyKey)).toEqual([key, key]);
+    // Sending it again, even with the same key, could buy what the first call never reached.
+    expect([provider.calls.length, provider.lookups.length]).toEqual([1, 1]);
     // Its cost is recorded, but a cancelled order is not delivered.
     expect((await cardsOf(db)).map((c) => c.status)).toEqual(['ISSUED', 'QUEUED']);
     expect(app.marketplace('SHOPEE').messages).toEqual([]);

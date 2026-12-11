@@ -174,6 +174,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
       channelOrderNo: sale.channelOrderNo,
       productCode: sale.productCode,
       orderStatus: sale.status,
+      profileStatus: sale.status === 'NOTACTIVE' ? 'nodownload' : 'activated',
       latestActivationTime: '2026-03-16T04:00:03Z',
       qrCode: sale.lpa,
       cardInfo: { iccid: sale.iccid, imsi: `26003661512${sale.iccid.slice(-4)}`, msisdn: `83738${sale.iccid.slice(-4)}` },

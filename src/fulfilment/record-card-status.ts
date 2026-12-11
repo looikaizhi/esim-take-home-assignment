@@ -22,12 +22,12 @@ export async function recordCardStatus(
     }
     if (kind === 'profile-changed') {
       await tx.esimUnit.updateMany({
-        where: { id: card.id, OR: [{ profileStateAt: null }, { profileStateAt: { lt: change.at } }] },
+        where: { id: card.id, OR: [{ profileStateAt: null }, { profileStateAt: { lte: change.at } }] },
         data: { profileState: change.value, profileStateAt: change.at },
       });
     } else {
       await tx.esimUnit.updateMany({
-        where: { id: card.id, OR: [{ providerOrderStatusAt: null }, { providerOrderStatusAt: { lt: change.at } }] },
+        where: { id: card.id, OR: [{ providerOrderStatusAt: null }, { providerOrderStatusAt: { lte: change.at } }] },
         data: { providerOrderStatus: change.value, providerOrderStatusAt: change.at },
       });
     }

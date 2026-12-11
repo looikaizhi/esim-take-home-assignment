@@ -1,5 +1,7 @@
+import request from 'supertest';
 import { expect } from 'vitest';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import { runningApps } from './flow.js';
 
 /** Checked after every business test. */
 export async function assertInvariants(
@@ -15,4 +17,18 @@ export async function assertInvariants(
   const sold = new Map([...provider.sales.values()].map((sale) => [sale.iccid, sale]));
   expect(new Set(cards.map((card) => card.iccid)).size, 'each ICCID on one card').toBe(cards.length);
   for (const card of cards) expect(sold.get(card.iccid!)?.lpa, `card ${card.id}`).toBe(card.lpa);
+
+  // No order page shows the QR code of a card that is not delivered, or is held or stopped.
+  const hidden = await db.esimUnit.findMany({
+    where: { lpa: { not: null }, OR: [{ status: { not: 'DELIVERED' } }, { refundItems: { some: { activeUnitId: { not: null } } } }] },
+    include: { orderItem: { include: { order: true } } },
+  });
+  for (const app of runningApps) {
+    for (const card of hidden) {
+      const { pageToken } = card.orderItem.order;
+      if (!pageToken) continue;
+      const page = await request(app.getHttpServer()).get(`/orders/${pageToken}`).expect(200);
+      expect(page.text, `card ${card.id} is hidden`).not.toContain(card.lpa);
+    }
+  }
 }

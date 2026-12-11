@@ -6,6 +6,7 @@ import { FulfilmentModule } from './fulfilment/fulfilment.module.js';
 import { ProviderModule } from './provider/provider.module.js';
 import { HealthController } from './health.controller.js';
 import { PricingModule } from './pricing/pricing.module.js';
+import { RefundsModule } from './refunds/refunds.module.js';
 import type { Config } from './shared/config.js';
 import { SharedModule } from './shared/shared.module.js';
 
@@ -14,7 +15,7 @@ export class AppModule {
   static with(config: Config): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.with(config), ProviderModule, FulfilmentModule, MarketplaceModule, PricingModule, CatalogModule, WebsiteModule],
+      imports: [SharedModule.with(config), ProviderModule, FulfilmentModule, RefundsModule, MarketplaceModule, PricingModule, CatalogModule, WebsiteModule],
       controllers: [HealthController],
     };
   }

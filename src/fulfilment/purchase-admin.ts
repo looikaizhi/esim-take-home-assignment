@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { lockOrder } from '../orders/lock-order.js';
 import { ProviderGateway } from '../provider/provider-gateway.js';
 import { refusalOf } from '../provider/refusals.js';
+import { cardRefund } from '../refunds/card-refund.js';
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
@@ -31,6 +32,7 @@ export class PurchaseAdmin {
         include: { orderItem: true, attempts: { orderBy: { attemptNo: 'desc' }, take: 1 } },
       });
       await lockOrder(tx, card.orderItem.orderId);
+      if (await cardRefund(tx, cardId)) throw new PurchaseRefused(`Card ${cardId} has a refund: decide that first`);
       const queued = await tx.esimUnit.updateMany({ where: { id: cardId, status: 'FAILED' }, data: { status: 'QUEUED' } });
       if (queued.count === 0) {
         const { status } = await tx.esimUnit.findUniqueOrThrow({ where: { id: cardId } });

@@ -69,10 +69,11 @@ describe('a website order', () => {
     expect(page.body).toEqual({
       orderId: 'W1001',
       cards: [
-        { card: 'Card 1 of 2', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale(0).iccid, lpa: sale(0).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
-        { card: 'Card 2 of 2', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale(1).iccid, lpa: sale(1).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
-        { card: 'Card 1 of 1', plan: 'China Unlimited · 4 Days', status: 'ready', iccid: sale(2).iccid, lpa: sale(2).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
+        { id: expect.any(String), card: 'Card 1 of 2', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale(0).iccid, lpa: sale(0).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
+        { id: expect.any(String), card: 'Card 2 of 2', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale(1).iccid, lpa: sale(1).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
+        { id: expect.any(String), card: 'Card 1 of 1', plan: 'China Unlimited · 4 Days', status: 'ready', iccid: sale(2).iccid, lpa: sale(2).lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
       ],
+      refunds: [],
     });
 
     // Each card's cost: USD x 4.00, at the rate saved when the order arrived.
@@ -224,7 +225,7 @@ describe('the order page', () => {
     await app.events();
 
     expect((await app.orderPage(orderPage).expect(200)).body.cards).toEqual([
-      { card: 'Card 1 of 1', plan: 'China 1GB/Day · 3 Days', status: 'preparing' },
+      { id: expect.any(String), card: 'Card 1 of 1', plan: 'China 1GB/Day · 3 Days', status: 'preparing' },
     ]);
     await app.orderPage('/orders/W1002').expect(404); // the order id is not enough
     await app.orderPage(`${orderPage.slice(0, -1)}x`).expect(404);

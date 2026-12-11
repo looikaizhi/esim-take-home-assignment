@@ -24,6 +24,9 @@ export interface IssuedEsim {
 export interface FoundOrder {
   providerOrderNo: string;
   esim: IssuedEsim | null;
+  /** In the provider's words; esimUsage reads them. null when it does not say. */
+  orderStatus: string | null;
+  profileState: string | null;
 }
 
 /** done; unsupported: this card type cannot be ended; not-allowed: its state does not allow it. */

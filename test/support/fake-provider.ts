@@ -47,11 +47,19 @@ export class FakeProvider extends ProviderGateway {
         msisdn: null,
         latestActivationAt: new Date(LATEST_ACTIVATION),
       },
+      ...(this.statuses.get(sale.idempotencyKey) ?? { orderStatus: 'NOTACTIVE', profileState: 'nodownload' }),
     };
   }
 
-  async terminate(): Promise<TerminateResult> {
-    return 'done';
+  /** What a lookup says about each eSIM, by key. Without one: not installed, not active. */
+  readonly statuses = new Map<string, { orderStatus: string | null; profileState: string | null }>();
+
+  readonly terminations: { providerOrderNo: string; iccid: string }[] = [];
+  terminateAnswer: TerminateResult = 'done';
+
+  async terminate(providerOrderNo: string, iccid: string): Promise<TerminateResult> {
+    this.terminations.push({ providerOrderNo, iccid });
+    return this.terminateAnswer;
   }
 
   /** What the product list gives, or the error reading it ends with. */

@@ -1,4 +1,6 @@
+import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import type { App } from 'supertest/types.js';
 import { onTestFinished } from 'vitest';
 import { InMemoryMarketplaces } from '../../src/channels/in-memory-marketplace.js';
 import { Marketplaces } from '../../src/channels/marketplace.js';
@@ -9,6 +11,9 @@ import { PurchaseAdmin } from '../../src/fulfilment/purchase-admin.js';
 import { PurchaseJob } from '../../src/fulfilment/purchase-job.js';
 import type { Channel, PrismaClient, Shop } from '../../src/generated/prisma/client.js';
 import { BuyerDetailsPurgeJob } from '../../src/orders/buyer-details-purge-job.js';
+import { ProviderRefunds } from '../../src/refunds/provider-refunds.js';
+import { Refunds } from '../../src/refunds/refunds.js';
+import { StoppedCardsJob } from '../../src/refunds/stopped-cards-job.js';
 import { startApp, testWebsiteKey } from './app.js';
 import type { ProviderGateway } from '../../src/provider/provider-gateway.js';
 
@@ -28,10 +33,17 @@ export const order = {
 export const oneCard = { ...order, orderId: 'W1002', totalPaidMyr: '14.88', items: [{ ...order.items[0]!, quantity: 1 }] };
 export const twoCards = { ...order, orderId: 'W1003', totalPaidMyr: '29.76', items: [{ ...order.items[0]!, quantity: 2 }] };
 
+/** The applications of the running test, for the invariants to look at. */
+export const runningApps = new Set<INestApplication<App>>();
+
 /** The application, with a hand on each of its doors and jobs. */
 export async function startFlow(provider: ProviderGateway) {
   const started = await startApp({ provider });
-  onTestFinished(() => started.app.close());
+  runningApps.add(started.app);
+  onTestFinished(async () => {
+    runningApps.delete(started.app);
+    await started.app.close();
+  });
   const api = () => request(started.app.getHttpServer());
   return {
     ...started,
@@ -47,6 +59,11 @@ export async function startFlow(provider: ProviderGateway) {
       started.app.get(MarketplaceOrders).recordPush(shop, externalOrderId, `{"order":"${externalOrderId}","at":${Math.random()}}`),
     marketplaceEvents: () => started.app.get(MarketplaceEventsJob).runOnce(),
     polls: () => started.app.get(MarketplacePollJob).runOnce(),
+    askRefund: (orderPage: string, body: object) => api().post(`${orderPage}/refunds`).send(body),
+    withdrawRefund: (orderPage: string, refundId: string) => api().delete(`${orderPage}/refunds/${refundId}`),
+    refunds: started.app.get(Refunds),
+    providerRefunds: started.app.get(ProviderRefunds),
+    stoppedCards: () => started.app.get(StoppedCardsJob).runOnce(),
     purgeBuyerDetails: () => started.app.get(BuyerDetailsPurgeJob).runOnce(),
     /** Sends the provider's webhook for this key and acts on it. */
     async notify(raw: string) {

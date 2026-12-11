@@ -114,6 +114,8 @@ describe('the provider client', () => {
         msisdn: `83738${sale.iccid.slice(-4)}`,
         latestActivationAt: new Date('2026-03-16T04:00:03Z'),
       },
+      orderStatus: 'NOTACTIVE',
+      profileState: 'nodownload',
     });
     expect(await client.findOrder('C-nobody')).toBeNull();
   });

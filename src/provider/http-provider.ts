@@ -33,6 +33,8 @@ const orders = z.object({
   list: z.array(
     z.object({
       orderNo: z.string().min(1),
+      orderStatus: z.string().nullish(),
+      profileStatus: z.string().nullish(),
       qrCode: z.string().nullish(),
       latestActivationTime: z.iso.datetime({ offset: true }).nullish(),
       cardInfo: z
@@ -107,6 +109,8 @@ export class HttpProviderGateway extends ProviderGateway {
               latestActivationAt: new Date(order.latestActivationTime),
             }
           : null,
+      orderStatus: order.orderStatus ?? null,
+      profileState: order.profileStatus ?? null,
     };
   }
 

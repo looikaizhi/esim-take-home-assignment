@@ -1,0 +1,43 @@
+import { Injectable } from '@nestjs/common';
+import { recordCardStatus } from '../fulfilment/record-card-status.js';
+import { ProviderGateway } from '../provider/provider-gateway.js';
+import { esimUsage, type Usage } from '../provider/usage.js';
+import { Clock } from '../shared/clock.js';
+import { Database } from '../shared/database.js';
+
+/** Finds out whether a card has been used. */
+@Injectable()
+export class CardUsage {
+  constructor(
+    private readonly database: Database,
+    private readonly clock: Clock,
+    private readonly provider: ProviderGateway,
+  ) {}
+
+  /**
+   * Asks the provider, and records what it says. A card that never reached its buyer is unused;
+   * one the provider does not know is unclear, for a person to decide. Throws when the provider
+   * cannot be asked.
+   */
+  async check(cardId: string): Promise<Usage> {
+    const card = await this.database.esimUnit.findUniqueOrThrow({
+      where: { id: cardId },
+      include: { attempts: { where: { activeUnitId: cardId } } },
+    });
+    if (!card.iccid || !card.deliveryStartedAt) return 'unused';
+    const [attempt] = card.attempts;
+    if (!attempt) return 'unclear';
+    // As of when we asked: a notice of something newer, arriving meanwhile, stands.
+    const at = this.clock.now();
+    const found = await this.provider.findOrder(attempt.channelOrderNo);
+    if (!found) return 'unclear';
+    const said = { iccid: card.iccid, providerOrderNos: [], at };
+    if (found.orderStatus) {
+      await recordCardStatus(this.database, 'order-status-changed', [{ ...said, value: found.orderStatus }]);
+    }
+    if (found.profileState) {
+      await recordCardStatus(this.database, 'profile-changed', [{ ...said, value: found.profileState }]);
+    }
+    return esimUsage(found.orderStatus, found.profileState);
+  }
+}

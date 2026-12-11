@@ -4,13 +4,15 @@ import { Marketplaces, type DeliverableCard } from '../channels/marketplace.js';
 import type { Shop } from '../generated/prisma/client.js';
 import { cardLabels } from '../orders/card-labels.js';
 import { lockOrder } from '../orders/lock-order.js';
+import { cardRefund, noRefund } from '../refunds/card-refund.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
 
 /**
  * Delivers each card as soon as it is issued, then marks an order shipped once at least one card
- * is delivered and none is still to be bought or sent. A cancelled order is not delivered.
+ * is delivered and none is still to be bought or sent. A cancelled order is not delivered, nor is a
+ * card with a refund.
  */
 @Injectable()
 export class DeliveryJob implements BackgroundJob, OnModuleInit {
@@ -30,7 +32,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
 
   async runOnce(): Promise<void> {
     const issued = await this.database.esimUnit.findMany({
-      where: { status: 'ISSUED', orderItem: { order: { cancelledAt: null } } },
+      where: { status: 'ISSUED', orderItem: { order: { cancelledAt: null } }, ...noRefund },
       select: { id: true, orderItem: { select: { order: { select: { id: true, shop: true } } } } },
     });
     for (const card of issued) {
@@ -59,6 +61,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
       });
       const unit = order.items.flatMap((item) => item.units).find((u) => u.id === cardId);
       if (order.cancelledAt || unit?.status !== 'ISSUED' || !unit.lpa || !unit.latestActivationAt) return null;
+      if (await cardRefund(tx, cardId)) return null;
       const now = this.clock.now();
       if (shop.channel === 'WEBSITE') {
         // The website delivers by showing the card on the buyer's order page: nothing to send.

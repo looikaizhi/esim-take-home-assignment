@@ -1,12 +1,14 @@
 import type { Prisma } from '../generated/prisma/client.js';
 import type { IssuedEsim } from '../provider/provider-gateway.js';
+import { cardRefund } from '../refunds/card-refund.js';
 import { roundMoney } from '../shared/money.js';
 import { lockAttempt } from './attempts.js';
 
 /**
  * An attempt of ours bought an eSIM. Its cost is recorded first, whatever state the attempt or its
  * card is in; only then is the card decided. A card that has no eSIM and still wants one takes it,
- * and its other attempts stop counting for it. Otherwise the eSIM is extra.
+ * and its other attempts stop counting for it; if its refund was approved meanwhile, only to be
+ * refunded. Otherwise the eSIM is extra.
  */
 export async function recordIssuedEsim(
   tx: Prisma.TransactionClient,
@@ -59,7 +61,7 @@ export async function recordIssuedEsim(
     await tx.providerOrder.update({ where: { id: attempt.id }, data: { activeUnitId: card.id } });
     const taken = await tx.esimUnit.updateMany({
       where: { id: card.id, iccid: null, status: card.status },
-      data: { status: 'ISSUED', ...esim, issuedAt: now },
+      data: { status: (await cardRefund(tx, card.id)) === 'APPROVED' ? 'REFUNDED' : 'ISSUED', ...esim, issuedAt: now },
     });
     if (taken.count > 0) return;
   }

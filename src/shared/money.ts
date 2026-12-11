@@ -17,3 +17,19 @@ export function parseMoney(value: string | number): Decimal {
 export function roundMoney(amount: Decimal): Decimal {
   return amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 }
+
+/**
+ * Shares an amount of 0 or more out by weight. The last part takes the rounding difference, so the
+ * parts add up; no part is ever less than 0.
+ */
+export function splitMoney(total: Decimal, weights: Decimal[]): Decimal[] {
+  const sum = weights.reduce((a, b) => a.plus(b), new Decimal(0));
+  const shares = sum.isZero() ? weights.map(() => new Decimal(1)) : weights;
+  const whole = sum.isZero() ? new Decimal(weights.length) : sum;
+  let left = total;
+  return shares.map((share, index) => {
+    const part = index === shares.length - 1 ? left : Decimal.min(left, roundMoney(total.times(share).div(whole)));
+    left = left.minus(part);
+    return part;
+  });
+}

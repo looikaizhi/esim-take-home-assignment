@@ -45,7 +45,7 @@ describe('with the fake provider server', () => {
     const [sale] = [...fake.sales.values()];
     const page = await app.orderPage(orderPage).expect(200);
     expect(page.body.cards).toEqual([
-      { card: 'Card 1 of 1', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale!.iccid, lpa: sale!.lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
+      { id: expect.any(String), card: 'Card 1 of 1', plan: 'China 1GB/Day · 3 Days', status: 'ready', iccid: sale!.iccid, lpa: sale!.lpa, latestActivationAt: '2026-03-16T04:00:03.000Z' },
     ]);
     // USD 2.48 x 4.00
     const ledger = await db.financeEntry.findMany();
