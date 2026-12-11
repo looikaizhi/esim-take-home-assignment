@@ -1,14 +1,21 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import type { ProviderOrder } from '../generated/prisma/client.js';
-import { lockOrder } from '../orders/lock-order.js';
 import { ProviderGateway, type CreateOrderResult } from '../provider/provider-gateway.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
+import { lockAttempt } from './attempts.js';
+import { DEFINITE_FAILURES } from './fail-attempt.js';
+import { PurchaseOutcomes } from './purchase-outcomes.js';
 
 const MINUTE = 60_000;
+/** Calls with the same key whose answer we never got, before an admin decides. */
+const MAX_UNKNOWN_TRIES = 10;
 
-/** Buys the cards whose attempt is due, one provider call per attempt. */
+/**
+ * Buys the cards whose attempt is due, one provider call per attempt, and asks the provider about
+ * attempts it accepted 10 minutes ago without sending their eSIM.
+ */
 @Injectable()
 export class PurchaseJob implements BackgroundJob, OnModuleInit {
   readonly name = 'purchase';
@@ -17,6 +24,7 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
     private readonly database: Database,
     private readonly clock: Clock,
     private readonly provider: ProviderGateway,
+    private readonly outcomes: PurchaseOutcomes,
     private readonly loop: BackgroundLoop,
   ) {}
 
@@ -26,15 +34,18 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
 
   async runOnce(): Promise<void> {
     const due = await this.database.providerOrder.findMany({
-      where: { status: 'PENDING', nextRunAt: { lte: this.clock.now() } },
+      where: { status: { in: ['PENDING', 'SUBMITTED'] }, nextRunAt: { lte: this.clock.now() } },
       orderBy: [{ nextRunAt: 'asc' }, { channelOrderNo: 'asc' }],
-      select: { id: true },
+      select: { id: true, status: true },
       take: 50,
     });
-    for (const { id } of due) await this.attempt(id);
+    for (const attempt of due) {
+      if (attempt.status === 'PENDING') await this.buy(attempt.id);
+      else await this.lookUp(attempt.id);
+    }
   }
 
-  private async attempt(id: string): Promise<void> {
+  private async buy(id: string): Promise<void> {
     const attempt = await this.claim(id);
     if (!attempt) return;
     // Outside any transaction. The key was saved with the attempt, before this call.
@@ -53,16 +64,16 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
    */
   private claim(id: string): Promise<ProviderOrder | null> {
     return this.database.$transaction(async (tx) => {
-      const attempt = await tx.providerOrder.findUniqueOrThrow({
-        where: { id },
-        include: { esimUnit: { include: { orderItem: true } } },
-      });
-      await lockOrder(tx, attempt.esimUnit.orderItem.orderId);
+      const attempt = await lockAttempt(tx, { id });
       const now = this.clock.now();
-
       const taken = await tx.providerOrder.updateMany({
         where: { id, status: 'PENDING', nextRunAt: { lte: now } },
-        data: { nextRunAt: new Date(now.getTime() + 2 * MINUTE), tries: { increment: 1 } },
+        data: {
+          nextRunAt: new Date(now.getTime() + 2 * MINUTE),
+          tries: { increment: 1 },
+          // Sent before and still PENDING: that call's answer was lost, so it may have bought.
+          ...(attempt.tries > 0 ? { outcomeUnknown: true } : {}),
+        },
       });
       if (taken.count === 0) return null;
 
@@ -74,19 +85,18 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
         await tx.providerOrder.update({ where: { id }, data: { nextRunAt: null } });
         return null;
       }
-      return attempt;
+      return tx.providerOrder.findUniqueOrThrow({ where: { id } });
     });
   }
 
   private async save(attempt: ProviderOrder, answer: CreateOrderResult): Promise<void> {
-    const now = this.clock.now();
     const pending = { id: attempt.id, status: 'PENDING' } as const;
 
     if (answer.kind === 'accepted') {
       const submitted = await this.database.providerOrder.updateMany({
         where: pending,
         // If no eSIM arrives by then, ask the provider about it.
-        data: { status: 'SUBMITTED', providerOrderNo: answer.providerOrderNo, nextRunAt: new Date(now.getTime() + 10 * MINUTE) },
+        data: { status: 'SUBMITTED', providerOrderNo: answer.providerOrderNo, nextRunAt: this.minutesAhead(10) },
       });
       if (submitted.count === 0) {
         // The eSIM arrived first: its status stays, only the order number is new.
@@ -98,11 +108,60 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       return;
     }
 
-    // It may have been bought. The attempt is due again in 2 minutes, with the same key, which
-    // the provider promises never buys twice. A rejection is handled the same way for now.
+    if (answer.kind === 'rejected' && DEFINITE_FAILURES.includes(answer.code)) {
+      if (!attempt.outcomeUnknown) return this.outcomes.failed(attempt.id, answer.code);
+      // An earlier call with this key may have bought it, and then a refusal is no proof: the
+      // purchase itself may be what emptied the balance (4010). Ask the provider instead.
+      return this.lookUpAfterRefusal(attempt, answer.code);
+    }
+
+    // It may have been bought: due again in 2 minutes with the same key, which the provider
+    // promises never buys twice. After 10 such calls, an admin decides.
     await this.database.providerOrder.updateMany({
       where: pending,
-      data: answer.kind === 'unknown' ? { outcomeUnknown: true } : { failureCode: answer.code },
+      data: {
+        outcomeUnknown: true,
+        ...(answer.kind === 'rejected' ? { failureCode: answer.code } : {}),
+        ...(attempt.tries >= MAX_UNKNOWN_TRIES ? { nextRunAt: null } : {}),
+      },
     });
+  }
+
+  private async lookUpAfterRefusal(attempt: ProviderOrder, code: string): Promise<void> {
+    const pending = { id: attempt.id, status: 'PENDING' } as const;
+    let found;
+    try {
+      found = await this.provider.findOrder(attempt.channelOrderNo);
+    } catch {
+      // Cannot tell: due again in 2 minutes with the same key, as long as an unknown answer would be.
+      await this.database.providerOrder.updateMany({
+        where: pending,
+        data: { failureCode: code, ...(attempt.tries >= MAX_UNKNOWN_TRIES ? { nextRunAt: null } : {}) },
+      });
+      return;
+    }
+    if (found) return this.outcomes.found(attempt.id, found);
+    // Not found: maybe not bought, maybe not visible yet. Only an admin can say a new key is safe.
+    await this.database.providerOrder.updateMany({ where: pending, data: { failureCode: code, nextRunAt: null } });
+  }
+
+  private async lookUp(id: string): Promise<void> {
+    const taken = await this.database.providerOrder.updateMany({
+      where: { id, status: 'SUBMITTED', nextRunAt: { lte: this.clock.now() } },
+      data: { nextRunAt: this.minutesAhead(10) },
+    });
+    if (taken.count === 0) return;
+    const attempt = await this.database.providerOrder.findUniqueOrThrow({ where: { id } });
+    let found;
+    try {
+      found = await this.provider.findOrder(attempt.channelOrderNo);
+    } catch {
+      return; // asked again in 10 minutes
+    }
+    if (found?.esim) await this.outcomes.found(id, found);
+  }
+
+  private minutesAhead(minutes: number): Date {
+    return new Date(this.clock.now().getTime() + minutes * MINUTE);
   }
 }

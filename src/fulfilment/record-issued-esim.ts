@@ -1,31 +1,29 @@
 import type { Prisma } from '../generated/prisma/client.js';
-import { lockOrder } from '../orders/lock-order.js';
-import type { ProviderEvent } from '../provider/provider-events.js';
+import type { IssuedEsim } from '../provider/provider-gateway.js';
 import { roundMoney } from '../shared/money.js';
-
-type EsimIssued = Extract<ProviderEvent, { kind: 'esim-issued' }>;
+import { lockAttempt } from './attempts.js';
 
 /**
- * An eSIM was bought for one of our attempts. Its cost is recorded first, whatever state its card
- * is in; only then is the card decided: it takes the eSIM, or the eSIM is extra.
+ * An attempt of ours bought an eSIM. Its cost is recorded first, whatever state the attempt or its
+ * card is in; only then is the card decided. A card that has no eSIM and still wants one takes it,
+ * and its other attempts stop counting for it. Otherwise the eSIM is extra.
  */
-export async function recordIssuedEsim(tx: Prisma.TransactionClient, issued: EsimIssued, now: Date): Promise<void> {
-  const found = await tx.providerOrder.findUnique({
-    where: { idempotencyKey: issued.idempotencyKey },
-    include: { esimUnit: { include: { orderItem: true } } },
-  });
-  if (!found) throw new Error(`No purchase attempt has idempotency key ${issued.idempotencyKey}`);
-  const orderId = found.esimUnit.orderItem.orderId;
-  await lockOrder(tx, orderId);
-  // Read again under the lock: it may have changed since.
-  const attempt = await tx.providerOrder.findUniqueOrThrow({ where: { id: found.id } });
+export async function recordIssuedEsim(
+  tx: Prisma.TransactionClient,
+  where: Prisma.ProviderOrderWhereUniqueInput,
+  providerOrderNo: string,
+  esim: IssuedEsim,
+  now: Date,
+): Promise<void> {
+  const attempt = await lockAttempt(tx, where);
+  const card = await tx.esimUnit.findUniqueOrThrow({ where: { id: attempt.esimUnitId }, include: { orderItem: true } });
 
   // 1. The cost, once per attempt: the ref is unique.
   await tx.financeEntry.createMany({
     data: [
       {
-        orderId,
-        esimUnitId: attempt.esimUnitId,
+        orderId: card.orderItem.orderId,
+        esimUnitId: card.id,
         source: 'PROVIDER_COST',
         ref: `esim-cost:${attempt.id}`,
         label: 'eSIM cost',
@@ -38,34 +36,36 @@ export async function recordIssuedEsim(tx: Prisma.TransactionClient, issued: Esi
     ],
     skipDuplicates: true,
   });
+  // A failed or cancelled attempt can still turn out to have bought one.
   const issuedNow = await tx.providerOrder.updateMany({
-    where: { id: attempt.id, status: { in: ['PENDING', 'SUBMITTED'] } },
-    data: { status: 'ISSUED', providerOrderNo: issued.providerOrderNo, nextRunAt: null },
+    where: { id: attempt.id, status: { in: ['PENDING', 'SUBMITTED', 'FAILED', 'CANCELLED'] } },
+    data: { status: 'ISSUED', providerOrderNo, nextRunAt: null },
   });
-  if (issuedNow.count === 0) return; // this eSIM again: the card was decided the first time
+  if (issuedNow.count === 0) return; // this eSIM again: decided the first time
 
   // 2. The card.
-  const card = await tx.esimUnit.findUniqueOrThrow({ where: { id: attempt.esimUnitId } });
-  const taken =
-    attempt.activeUnitId === card.id
-      ? await tx.esimUnit.updateMany({
-          where: { id: card.id, iccid: null, status: { in: ['QUEUED', 'PURCHASING', 'FAILED'] } },
-          data: {
-            status: 'ISSUED',
-            iccid: issued.iccid,
-            lpa: issued.lpa,
-            imsi: issued.imsi,
-            msisdn: issued.msisdn,
-            latestActivationAt: issued.latestActivationAt,
-            issuedAt: now,
-          },
-        })
-      : { count: 0 };
-  if (taken.count === 0) {
-    // The card has an eSIM already, or no longer needs one: an admin asks the provider for the money.
+  if (card.iccid === null && ['QUEUED', 'PURCHASING', 'FAILED'].includes(card.status)) {
+    const others = { esimUnitId: card.id, id: { not: attempt.id } };
+    // One never sent is simply not sent.
     await tx.providerOrder.updateMany({
-      where: { id: attempt.id, status: 'ISSUED' },
-      data: { status: 'EXTRA', activeUnitId: null },
+      where: { ...others, status: 'PENDING', tries: 0 },
+      data: { status: 'CANCELLED', activeUnitId: null, nextRunAt: null },
     });
+    // One already sent may buy an eSIM too: it is still followed, and its eSIM will be extra.
+    await tx.providerOrder.updateMany({
+      where: { ...others, status: { in: ['PENDING', 'SUBMITTED'] } },
+      data: { activeUnitId: null },
+    });
+    await tx.providerOrder.update({ where: { id: attempt.id }, data: { activeUnitId: card.id } });
+    const taken = await tx.esimUnit.updateMany({
+      where: { id: card.id, iccid: null, status: card.status },
+      data: { status: 'ISSUED', ...esim, issuedAt: now },
+    });
+    if (taken.count > 0) return;
   }
+  // The card has an eSIM already, or no longer needs one: an admin asks the provider for the money.
+  await tx.providerOrder.updateMany({
+    where: { id: attempt.id, status: 'ISSUED' },
+    data: { status: 'EXTRA', activeUnitId: null },
+  });
 }

@@ -5,6 +5,7 @@ import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import type { Decimal } from '../shared/money.js';
+import { createAttempt } from '../fulfilment/attempts.js';
 
 /** A paid order as a channel sends it, in our own words. */
 export interface PaidOrder {
@@ -55,7 +56,6 @@ export class OrderIntake {
     return this.database.$transaction(async (tx) => {
       const variations = await tx.listingVariation.findMany({
         where: { sku: { in: order.items.map((item) => item.sku) }, listing: { shopId: shop.id } },
-        include: { product: true },
       });
       const bySku = new Map(variations.map((variation) => [variation.sku, variation]));
       const now = this.clock.now();
@@ -88,21 +88,10 @@ export class OrderIntake {
         const cards = await tx.esimUnit.createManyAndReturn({
           data: Array.from({ length: item.quantity }, (_, index) => ({ orderItemId: item.id, seq: index + 1 })),
         });
-        const variation = bySku.get(item.sellerSku);
-        if (!variation) continue;
-        await tx.providerOrder.createMany({
-          data: cards.map((card) => ({
-            esimUnitId: card.id,
-            activeUnitId: card.id,
-            attemptNo: 1,
-            channelOrderNo: `${card.id}-1`,
-            productCode: variation.productCode,
-            // The cost as we know it now, and the rate to convert it at.
-            netPriceUsd: variation.product.netPriceUsd,
-            fxRate: this.config.pricing.usdToMyr,
-            nextRunAt: now,
-          })),
-        });
+        if (!item.productCode) continue;
+        for (const card of cards) {
+          await createAttempt(tx, card.id, item.productCode, this.config.pricing.usdToMyr, now);
+        }
       }
       return saved;
     });

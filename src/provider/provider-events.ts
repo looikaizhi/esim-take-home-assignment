@@ -1,17 +1,9 @@
 import { z } from 'zod';
+import type { IssuedEsim } from './provider-gateway.js';
 
 /** What a provider webhook tells us, in our own words. */
 export type ProviderEvent =
-  | {
-      kind: 'esim-issued';
-      idempotencyKey: string;
-      providerOrderNo: string;
-      iccid: string;
-      lpa: string;
-      imsi: string | null;
-      msisdn: string | null;
-      latestActivationAt: Date;
-    }
+  | { kind: 'esim-issued'; idempotencyKey: string; providerOrderNo: string; esim: IssuedEsim }
   | { kind: 'issue-failed'; idempotencyKey: string; code: string }
   | { kind: 'status-changed' }; // profile (4) or order (5) status
 
@@ -54,11 +46,13 @@ export function parseProviderEvent(body: unknown): ProviderEvent {
       kind: 'esim-issued',
       idempotencyKey,
       providerOrderNo: orderInfo.orderNo,
-      iccid: orderInfo.iccid,
-      lpa: orderInfo.qrCode,
-      imsi: orderInfo.imsi ?? null,
-      msisdn: orderInfo.msisdn ?? null,
-      latestActivationAt: new Date(orderInfo.latestActivationTime),
+      esim: {
+        iccid: orderInfo.iccid,
+        lpa: orderInfo.qrCode,
+        imsi: orderInfo.imsi ?? null,
+        msisdn: orderInfo.msisdn ?? null,
+        latestActivationAt: new Date(orderInfo.latestActivationTime),
+      },
     };
   }
   const failed = issueFailed.safeParse(body);

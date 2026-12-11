@@ -1,50 +1,15 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { DeliveryJob } from '../src/fulfilment/delivery-job.js';
-import { ProviderEventsJob } from '../src/fulfilment/provider-events-job.js';
-import { PurchaseJob } from '../src/fulfilment/purchase-job.js';
-import { startApp, testWebsiteKey } from './support/app.js';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider, signed } from './support/fake-provider.js';
+import { cardsOf, oneCard, order, startFlow } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
 
 const db = useTestDatabase();
 let provider: FakeProvider;
-
-const order = {
-  orderId: 'W1001',
-  placedAt: '2026-01-15T03:58:00Z',
-  paidAt: '2026-01-15T03:59:00Z',
-  totalPaidMyr: '102.84',
-  items: [
-    { itemId: '1', sku: 'WEB-CN-DAY-1GB-03D', quantity: 2, unitPriceMyr: '14.88' },
-    { itemId: '2', sku: 'WEB-CN-DAY-UNL-04D', quantity: 1, unitPriceMyr: '73.08' },
-  ],
-};
-const oneCard = { ...order, orderId: 'W1002', totalPaidMyr: '14.88', items: [{ ...order.items[0]!, quantity: 1 }] };
-
-async function start() {
-  const started = await startApp({ provider });
-  onTestFinished(() => started.app.close());
-  const api = () => request(started.app.getHttpServer());
-  return {
-    ...started,
-    placeOrder: (body: object, key = testWebsiteKey) => api().post('/website/orders').set('x-api-key', key).send(body),
-    sendWebhook: (raw: string) => api().post('/webhooks/provider').set('content-type', 'application/json').send(raw),
-    orderPage: (path: string) => api().get(path),
-    purchases: () => started.app.get(PurchaseJob).runOnce(),
-    events: () => started.app.get(ProviderEventsJob).runOnce(),
-    deliveries: () => started.app.get(DeliveryJob).runOnce(),
-  };
-}
-
-/** Cards with their attempt, in order: item, then position in the item. */
-const cards = () =>
-  db.esimUnit.findMany({
-    include: { attempts: true, orderItem: true },
-    orderBy: [{ orderItem: { externalItemId: 'asc' } }, { seq: 'asc' }],
-  });
+const start = () => startFlow(provider);
+const cards = () => cardsOf(db);
 
 beforeEach(async () => {
   provider = new FakeProvider();

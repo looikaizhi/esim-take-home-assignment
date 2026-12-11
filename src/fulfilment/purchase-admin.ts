@@ -1,0 +1,89 @@
+import { Injectable } from '@nestjs/common';
+import { lockOrder } from '../orders/lock-order.js';
+import { ProviderGateway } from '../provider/provider-gateway.js';
+import { Clock } from '../shared/clock.js';
+import { Config } from '../shared/config.js';
+import { Database } from '../shared/database.js';
+import { createAttempt, lockAttempt } from './attempts.js';
+import { failAttempt } from './fail-attempt.js';
+import { PurchaseOutcomes } from './purchase-outcomes.js';
+
+/** An admin asked for something the card's state does not allow. */
+export class PurchaseRefused extends Error {}
+
+/** What an admin can do about a purchase that is stuck. */
+@Injectable()
+export class PurchaseAdmin {
+  constructor(
+    private readonly database: Database,
+    private readonly clock: Clock,
+    private readonly config: Config,
+    private readonly provider: ProviderGateway,
+    private readonly outcomes: PurchaseOutcomes,
+  ) {}
+
+  /** Buys a FAILED card again with a new key: the same product, or the one given. */
+  retry(cardId: string, productCode?: string): Promise<void> {
+    return this.database.$transaction(async (tx) => {
+      const card = await tx.esimUnit.findUniqueOrThrow({
+        where: { id: cardId },
+        include: { orderItem: true, attempts: { orderBy: { attemptNo: 'desc' }, take: 1 } },
+      });
+      await lockOrder(tx, card.orderItem.orderId);
+      const queued = await tx.esimUnit.updateMany({ where: { id: cardId, status: 'FAILED' }, data: { status: 'QUEUED' } });
+      if (queued.count === 0) {
+        const { status } = await tx.esimUnit.findUniqueOrThrow({ where: { id: cardId } });
+        throw new PurchaseRefused(`Card ${cardId} is ${status}: only a failed card can be retried`);
+      }
+      const product = productCode ?? card.attempts[0]?.productCode ?? card.orderItem.productCode;
+      if (!product) throw new PurchaseRefused(`Card ${cardId} has no product: pick one`);
+      await createAttempt(tx, cardId, product, this.config.pricing.usdToMyr, this.clock.now());
+    });
+  }
+
+  /** After a top-up: retries every card that failed because the balance was too low. Returns how many. */
+  async retryAfterTopUp(): Promise<number> {
+    const failed = await this.database.esimUnit.findMany({
+      where: { status: 'FAILED' },
+      include: { attempts: { orderBy: { attemptNo: 'desc' }, take: 1 } },
+    });
+    let retried = 0;
+    for (const card of failed.filter((c) => c.attempts[0]?.failureCode === '4010')) {
+      try {
+        await this.retry(card.id);
+        retried++;
+      } catch (error) {
+        if (!(error instanceof PurchaseRefused)) throw error; // changed meanwhile: leave it
+      }
+    }
+    return retried;
+  }
+
+  /** Asks the provider about an attempt whose result is still unknown. */
+  async lookUpAgain(attemptId: string): Promise<'found' | 'not found'> {
+    const attempt = await this.database.providerOrder.findUniqueOrThrow({ where: { id: attemptId } });
+    this.mustWait(attempt);
+    const found = await this.provider.findOrder(attempt.channelOrderNo);
+    if (!found) return 'not found';
+    await this.outcomes.found(attemptId, found);
+    return 'found';
+  }
+
+  /** The admin has checked with the provider: this attempt bought nothing. The card becomes FAILED. */
+  confirmNotBought(attemptId: string): Promise<void> {
+    return this.database.$transaction(async (tx) => {
+      const attempt = await lockAttempt(tx, { id: attemptId });
+      this.mustWait(attempt);
+      // The refusal we did not trust is now confirmed, so it decides what happens next.
+      const code = attempt.failureCode ?? 'NOT_AT_PROVIDER';
+      await failAttempt(tx, { id: attemptId }, code, this.clock.now(), this.config.pricing.usdToMyr);
+    });
+  }
+
+  /** Only an attempt that stopped with its result unknown waits for an admin. */
+  private mustWait(attempt: { id: string; status: string; nextRunAt: Date | null; outcomeUnknown: boolean }): void {
+    if (attempt.status !== 'PENDING' || attempt.nextRunAt !== null || !attempt.outcomeUnknown) {
+      throw new PurchaseRefused(`Attempt ${attempt.id} is not waiting for an admin`);
+    }
+  }
+}

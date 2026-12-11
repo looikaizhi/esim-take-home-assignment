@@ -3,7 +3,9 @@ import type { InboundEvent } from '../generated/prisma/client.js';
 import { parseProviderEvent } from '../provider/provider-events.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
+import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
+import { failAttempt } from './fail-attempt.js';
 import { recordIssuedEsim } from './record-issued-esim.js';
 
 const MINUTE = 60_000;
@@ -18,6 +20,7 @@ export class ProviderEventsJob implements BackgroundJob, OnModuleInit {
   constructor(
     private readonly database: Database,
     private readonly clock: Clock,
+    private readonly config: Config,
     private readonly loop: BackgroundLoop,
   ) {}
 
@@ -37,8 +40,8 @@ export class ProviderEventsJob implements BackgroundJob, OnModuleInit {
   private async handle(event: InboundEvent): Promise<void> {
     try {
       const providerEvent = parseProviderEvent(event.payload);
-      if (providerEvent.kind !== 'esim-issued') {
-        // Kept, not acted on: nothing handles failed purchases or status changes yet.
+      if (providerEvent.kind === 'status-changed') {
+        // Kept, not acted on: nothing handles status changes yet.
         await this.database.inboundEvent.update({
           where: { id: event.id },
           data: { nextRunAt: null, error: `${providerEvent.kind} is not handled yet` },
@@ -46,7 +49,14 @@ export class ProviderEventsJob implements BackgroundJob, OnModuleInit {
         return;
       }
       await this.database.$transaction(async (tx) => {
-        await recordIssuedEsim(tx, providerEvent, this.clock.now());
+        const now = this.clock.now();
+        const attempt = { idempotencyKey: providerEvent.idempotencyKey };
+        if (providerEvent.kind === 'esim-issued') {
+          await recordIssuedEsim(tx, attempt, providerEvent.providerOrderNo, providerEvent.esim, now);
+        } else {
+          // Final, even for a key whose earlier answer we never got.
+          await failAttempt(tx, attempt, providerEvent.code, now, this.config.pricing.usdToMyr);
+        }
         await tx.inboundEvent.update({
           where: { id: event.id },
           data: { processedAt: this.clock.now(), nextRunAt: null, error: null, tries: { increment: 1 } },

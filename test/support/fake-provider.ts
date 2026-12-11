@@ -3,6 +3,7 @@ import {
   ProviderGateway,
   type CreateOrderInput,
   type CreateOrderResult,
+  type FoundOrder,
 } from '../../src/provider/provider-gateway.js';
 
 export const providerSecret = 'test-provider-secret';
@@ -25,11 +26,42 @@ export class FakeProvider extends ProviderGateway {
   readonly sales = new Map<string, Sale>();
   /** Answers for the next calls, in order. Without one, a call is accepted. */
   readonly script: ((input: CreateOrderInput) => Promise<CreateOrderResult>)[] = [];
+  readonly lookups: string[] = [];
+  /** Answers for the next order lookups, in order. Without one, the provider tells what it sold. */
+  readonly lookupScript: ((channelOrderNo: string) => Promise<FoundOrder | null>)[] = [];
 
   async createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
     this.calls.push(input);
     const answer = this.script.shift();
     return answer ? answer(input) : this.accept(input);
+  }
+
+  async findOrder(channelOrderNo: string): Promise<FoundOrder | null> {
+    this.lookups.push(channelOrderNo);
+    const answer = this.lookupScript.shift();
+    if (answer) return answer(channelOrderNo);
+    const sale = [...this.sales.values()].find((s) => s.channelOrderNo === channelOrderNo);
+    if (!sale) return null;
+    return {
+      providerOrderNo: sale.orderNo,
+      esim: {
+        iccid: sale.iccid,
+        lpa: sale.lpa,
+        imsi: null,
+        msisdn: null,
+        latestActivationAt: new Date('2026-03-16T04:00:03Z'),
+      },
+    };
+  }
+
+  /** The "order created" webhook telling that the purchase with this key failed. */
+  failedWebhook(idempotencyKey: string, code: string): string {
+    return signed({
+      code,
+      msg: 'failed',
+      timestamp: '2026-01-15T04:00:05Z',
+      data: { eventType: 1, businessType: 'ESIM', idempotencyKey },
+    });
   }
 
   accept(input: CreateOrderInput): CreateOrderResult {
