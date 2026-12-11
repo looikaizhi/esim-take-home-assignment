@@ -54,13 +54,19 @@ const productSchema = z.discriminatedUnion('productType', [
   }),
 ]);
 
-/** Reads a products/list response that holds the whole catalogue. One bad product rejects all of it. */
-export function parseProductList(response: unknown): ProviderProductData[] {
+/** Reads one page of a products/list response. One bad product rejects the page. */
+export function parseProductPage(response: unknown): { total: number; products: ProviderProductData[] } {
   const { code, msg, data } = read(responseSchema, response, 'Product list');
   if (code !== '0000') throw new Error(`Product list was refused with ${code}: ${msg}`);
   const { total, list } = read(listSchema, data, 'Product list');
-  if (list.length !== total) throw new Error(`Product list holds ${list.length} of ${total} products`);
-  return list.map(toProduct);
+  return { total, products: list.map(toProduct) };
+}
+
+/** Reads a products/list response that holds the whole catalogue, such as the assignment's file. */
+export function parseProductList(response: unknown): ProviderProductData[] {
+  const { total, products } = parseProductPage(response);
+  if (products.length !== total) throw new Error(`Product list holds ${products.length} of ${total} products`);
+  return products;
 }
 
 function toProduct(raw: RawProduct): ProviderProductData {

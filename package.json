@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "npm run build && node dist/src/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "fake-server": "npm run build && node dist/fake-server/main.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",

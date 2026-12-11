@@ -1,25 +1,20 @@
-import { createHash } from 'node:crypto';
+import { LATEST_ACTIVATION, webhooks, type FakeSale } from '../../fake-server/provider-webhooks.js';
+import { signBody } from '../../fake-server/sign.js';
 import {
   ProviderGateway,
   type CreateOrderInput,
   type CreateOrderResult,
   type FoundOrder,
+  type TerminateResult,
 } from '../../src/provider/provider-gateway.js';
 
 export const providerSecret = 'test-provider-secret';
 
-export interface Sale {
-  idempotencyKey: string;
-  channelOrderNo: string;
-  productCode: string;
-  orderNo: string;
-  iccid: string;
-  lpa: string;
-}
+export type Sale = FakeSale;
 
 /**
- * The provider, in memory. It sells at most one eSIM per idempotency key, as the real one promises,
- * and signs its webhooks with code of its own, so that a mistake in ours cannot hide.
+ * The provider, in memory, for business tests. It sells at most one eSIM per idempotency key, as
+ * the real one promises, and signs its webhooks with the fake server's code, not ours.
  */
 export class FakeProvider extends ProviderGateway {
   readonly calls: CreateOrderInput[] = [];
@@ -49,19 +44,17 @@ export class FakeProvider extends ProviderGateway {
         lpa: sale.lpa,
         imsi: null,
         msisdn: null,
-        latestActivationAt: new Date('2026-03-16T04:00:03Z'),
+        latestActivationAt: new Date(LATEST_ACTIVATION),
       },
     };
   }
 
-  /** The "order created" webhook telling that the purchase with this key failed. */
-  failedWebhook(idempotencyKey: string, code: string): string {
-    return signed({
-      code,
-      msg: 'failed',
-      timestamp: '2026-01-15T04:00:05Z',
-      data: { eventType: 1, businessType: 'ESIM', idempotencyKey },
-    });
+  async terminate(): Promise<TerminateResult> {
+    return 'done';
+  }
+
+  async listProducts(): Promise<never> {
+    throw new Error('Business tests read products from data/provider-products.json');
   }
 
   accept(input: CreateOrderInput): CreateOrderResult {
@@ -84,44 +77,31 @@ export class FakeProvider extends ProviderGateway {
   }
 
   /** The "order created" webhook for a sale, as the raw body the provider would send. */
-  issuedWebhook(idempotencyKey: string, timestamp = '2026-01-15T04:00:05Z'): string {
+  issuedWebhook(idempotencyKey: string, timestamp?: string): string {
+    return webhooks.issued(this.sale(idempotencyKey), providerSecret, timestamp);
+  }
+
+  /** The "order created" webhook telling that the purchase with this key failed. */
+  failedWebhook(idempotencyKey: string, code: string): string {
+    return webhooks.failed(idempotencyKey, code, providerSecret);
+  }
+
+  orderStatusWebhook(idempotencyKey: string, status: string, at: string): string {
+    return webhooks.orderStatus(this.sale(idempotencyKey), status, at, providerSecret);
+  }
+
+  profileWebhook(idempotencyKey: string, state: string, at: string): string {
+    return webhooks.profile(this.sale(idempotencyKey), state, at, providerSecret);
+  }
+
+  private sale(idempotencyKey: string): Sale {
     const sale = this.sales.get(idempotencyKey);
     if (!sale) throw new Error(`The fake provider sold nothing for ${idempotencyKey}`);
-    return signed({
-      code: '0000',
-      msg: 'success',
-      timestamp,
-      data: {
-        eventType: 1,
-        businessType: 'ESIM',
-        idempotencyKey,
-        orderInfo: {
-          orderNo: sale.orderNo,
-          channelOrderNo: sale.channelOrderNo,
-          iccid: sale.iccid,
-          qrCode: sale.lpa,
-          imsi: `26003661512${sale.iccid.slice(-4)}`,
-          msisdn: `83738${sale.iccid.slice(-4)}`,
-          latestActivationTime: '2026-03-16T04:00:03Z',
-          createdTime: '2026-01-15T04:00:04Z',
-          orderType: 'DAILY',
-        },
-      },
-    });
+    return sale;
   }
 }
 
-/** Signs a body as the provider document describes, written apart from src/provider/signature.ts. */
+/** Signs a body as the provider would. */
 export function signed(body: Record<string, unknown>): string {
-  const pairs: string[] = [];
-  const walk = (prefix: string, value: unknown) => {
-    if (Array.isArray(value)) value.forEach((item, index) => walk(`${prefix}.${index}`, item));
-    else if (value && typeof value === 'object') {
-      for (const key of Object.keys(value)) walk(prefix ? `${prefix}.${key}` : key, (value as never)[key]);
-    } else if (value !== null && value !== undefined && value !== '') pairs.push(prefix + value);
-  };
-  walk('', body);
-  pairs.sort();
-  const sign = createHash('md5').update(`${providerSecret}${pairs.join('')}${providerSecret}`).digest('hex');
-  return JSON.stringify({ ...body, sign });
+  return signBody(body, providerSecret);
 }

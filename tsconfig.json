@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "prisma", "test", "*.config.ts"]
+  "include": ["src", "prisma", "test", "fake-server", "*.config.ts"]
 }

@@ -6,6 +6,7 @@ import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { failAttempt } from './fail-attempt.js';
+import { recordCardStatus } from './record-card-status.js';
 import { recordIssuedEsim } from './record-issued-esim.js';
 
 const MINUTE = 60_000;
@@ -40,22 +41,18 @@ export class ProviderEventsJob implements BackgroundJob, OnModuleInit {
   private async handle(event: InboundEvent): Promise<void> {
     try {
       const providerEvent = parseProviderEvent(event.payload);
-      if (providerEvent.kind === 'status-changed') {
-        // Kept, not acted on: nothing handles status changes yet.
-        await this.database.inboundEvent.update({
-          where: { id: event.id },
-          data: { nextRunAt: null, error: `${providerEvent.kind} is not handled yet` },
-        });
-        return;
-      }
       await this.database.$transaction(async (tx) => {
         const now = this.clock.now();
-        const attempt = { idempotencyKey: providerEvent.idempotencyKey };
-        if (providerEvent.kind === 'esim-issued') {
-          await recordIssuedEsim(tx, attempt, providerEvent.providerOrderNo, providerEvent.esim, now);
-        } else {
-          // Final, even for a key whose earlier answer we never got.
-          await failAttempt(tx, attempt, providerEvent.code, now, this.config.pricing.usdToMyr);
+        switch (providerEvent.kind) {
+          case 'esim-issued':
+            await recordIssuedEsim(tx, { idempotencyKey: providerEvent.idempotencyKey }, providerEvent.providerOrderNo, providerEvent.esim, now);
+            break;
+          case 'issue-failed':
+            // Final, even for a key whose earlier answer we never got.
+            await failAttempt(tx, { idempotencyKey: providerEvent.idempotencyKey }, providerEvent.code, now, this.config.pricing.usdToMyr);
+            break;
+          default:
+            await recordCardStatus(tx, providerEvent.kind, providerEvent.changes);
         }
         await tx.inboundEvent.update({
           where: { id: event.id },

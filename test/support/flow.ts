@@ -6,7 +6,7 @@ import { PurchaseAdmin } from '../../src/fulfilment/purchase-admin.js';
 import { PurchaseJob } from '../../src/fulfilment/purchase-job.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { startApp, testWebsiteKey } from './app.js';
-import type { FakeProvider } from './fake-provider.js';
+import type { ProviderGateway } from '../../src/provider/provider-gateway.js';
 
 export const MINUTE = 60_000;
 
@@ -25,7 +25,7 @@ export const oneCard = { ...order, orderId: 'W1002', totalPaidMyr: '14.88', item
 export const twoCards = { ...order, orderId: 'W1003', totalPaidMyr: '29.76', items: [{ ...order.items[0]!, quantity: 2 }] };
 
 /** The application, with a hand on each of its doors and jobs. */
-export async function startFlow(provider: FakeProvider) {
+export async function startFlow(provider: ProviderGateway) {
   const started = await startApp({ provider });
   onTestFinished(() => started.app.close());
   const api = () => request(started.app.getHttpServer());

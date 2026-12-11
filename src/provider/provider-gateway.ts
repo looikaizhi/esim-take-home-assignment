@@ -1,3 +1,5 @@
+import type { ProviderProductData } from './product-list.js';
+
 export interface CreateOrderInput {
   productCode: string;
   channelOrderNo: string;
@@ -6,7 +8,7 @@ export interface CreateOrderInput {
 
 export type CreateOrderResult =
   | { kind: 'accepted'; providerOrderNo: string } // the eSIM follows by webhook
-  | { kind: 'rejected'; code: string } // nothing was bought
+  | { kind: 'rejected'; code: string } // nothing was bought: refusalOf(code) is not null
   | { kind: 'unknown'; reason: string }; // it may have been bought: retry with the same key
 
 /** An eSIM the provider issued. */
@@ -24,9 +26,16 @@ export interface FoundOrder {
   esim: IssuedEsim | null;
 }
 
+/** done; unsupported: this card type cannot be ended; not-allowed: its state does not allow it. */
+export type TerminateResult = 'done' | 'unsupported' | 'not-allowed';
+
 /** The provider, in our own words. Also the injection token, which is why it is a class. */
 export abstract class ProviderGateway {
   abstract createOrder(input: CreateOrderInput): Promise<CreateOrderResult>;
   /** null when the provider has no such order. Throws when it cannot tell. */
   abstract findOrder(channelOrderNo: string): Promise<FoundOrder | null>;
+  /** All products on sale, every page. Throws unless it read them all. */
+  abstract listProducts(): Promise<ProviderProductData[]>;
+  /** Ends a plan early. Throws when the provider cannot be asked. */
+  abstract terminate(providerOrderNo: string, iccid: string): Promise<TerminateResult>;
 }

@@ -1,9 +1,11 @@
 import { expect } from 'vitest';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
-import type { FakeProvider } from './fake-provider.js';
 
 /** Checked after every business test. */
-export async function assertInvariants(db: PrismaClient, provider: FakeProvider): Promise<void> {
+export async function assertInvariants(
+  db: PrismaClient,
+  provider: { sales: Map<string, { iccid: string; lpa: string }> },
+): Promise<void> {
   // Every eSIM we paid for has exactly one cost row.
   const costs = await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } });
   expect(costs, 'cost rows = eSIMs the provider sold').toBe(provider.sales.size);

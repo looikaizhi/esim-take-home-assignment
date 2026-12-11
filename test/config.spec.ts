@@ -8,6 +8,8 @@ const complete = {
   WEBSITE_API_KEY: 'a-key-of-at-least-32-characters-x',
   PRICE_MARKUP: '1.5',
   USD_TO_MYR: '4.4321',
+  PROVIDER_BASE_URL: 'http://127.0.0.1:3200/openapi/',
+  PROVIDER_ACCOUNT_ID: 'CHANNEL_001',
   PROVIDER_SECRET: 'provider-secret',
 };
 
@@ -18,11 +20,11 @@ describe('loadConfig', () => {
       port: 3100,
       websiteApiKey: 'a-key-of-at-least-32-characters-x',
       pricing: { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.4321') },
-      providerSecret: 'provider-secret',
+      provider: { baseUrl: 'http://127.0.0.1:3200/openapi', accountId: 'CHANNEL_001', secret: 'provider-secret' },
     });
   });
 
-  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_SECRET'])('names %s when it is missing or empty', (name) => {
+  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_BASE_URL', 'PROVIDER_ACCOUNT_ID', 'PROVIDER_SECRET'])('names %s when it is missing or empty', (name) => {
     expect(() => loadConfig({ ...complete, [name]: undefined })).toThrow(`${name} is missing`);
     expect(() => loadConfig({ ...complete, [name]: '' })).toThrow(`${name} is missing`);
   });
@@ -40,6 +42,7 @@ describe('loadConfig', () => {
     ['PRICE_MARKUP', '0.00'],
     ['USD_TO_MYR', '-4'],
     ['USD_TO_MYR', 'abc'],
+    ['PROVIDER_BASE_URL', 'ftp://provider.example'],
   ])('names %s when it is invalid, without printing its value', (name, value) => {
     const load = () => loadConfig({ ...complete, [name]: value });
     expect(load).toThrow(`${name} is invalid`);

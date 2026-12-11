@@ -1,11 +1,8 @@
 import type { Prisma, UnitStatus } from '../generated/prisma/client.js';
+import { refusalOf } from '../provider/refusals.js';
 import type { Decimal } from '../shared/money.js';
 import { createAttempt, lockAttempt } from './attempts.js';
 
-/** The provider's codes for "nothing was bought": a new key is safe after these. */
-export const DEFINITE_FAILURES = ['5044', '4000', '4010', '4001', '4009', '4013'];
-/** No card free (5044), or a provider error (4000): try again later. */
-const TEMPORARY_FAILURES = ['5044', '4000'];
 const RETRY_AFTER_MINUTES = [5, 15, 30];
 
 /**
@@ -29,10 +26,12 @@ export async function failAttempt(
   if (failed.count === 0) return;
 
   const waiting = { id: attempt.esimUnitId, status: { in: ['PURCHASING', 'QUEUED'] as UnitStatus[] } };
-  if (TEMPORARY_FAILURES.includes(code)) {
-    const failures = await tx.providerOrder.count({
-      where: { esimUnitId: attempt.esimUnitId, status: 'FAILED', failureCode: { in: TEMPORARY_FAILURES } },
+  if (refusalOf(code) === 'temporary') {
+    const failed = await tx.providerOrder.findMany({
+      where: { esimUnitId: attempt.esimUnitId, status: 'FAILED' },
+      select: { failureCode: true },
     });
+    const failures = failed.filter((f) => refusalOf(f.failureCode) === 'temporary').length;
     const minutes = RETRY_AFTER_MINUTES[failures - 1];
     if (minutes !== undefined) {
       const queued = await tx.esimUnit.updateMany({ where: waiting, data: { status: 'QUEUED' } });

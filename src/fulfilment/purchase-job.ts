@@ -5,7 +5,6 @@ import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
 import { lockAttempt } from './attempts.js';
-import { DEFINITE_FAILURES } from './fail-attempt.js';
 import { PurchaseOutcomes } from './purchase-outcomes.js';
 
 const MINUTE = 60_000;
@@ -108,7 +107,7 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       return;
     }
 
-    if (answer.kind === 'rejected' && DEFINITE_FAILURES.includes(answer.code)) {
+    if (answer.kind === 'rejected') {
       if (!attempt.outcomeUnknown) return this.outcomes.failed(attempt.id, answer.code);
       // An earlier call with this key may have bought it, and then a refusal is no proof: the
       // purchase itself may be what emptied the balance (4010). Ask the provider instead.
@@ -121,7 +120,6 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       where: pending,
       data: {
         outcomeUnknown: true,
-        ...(answer.kind === 'rejected' ? { failureCode: answer.code } : {}),
         ...(attempt.tries >= MAX_UNKNOWN_TRIES ? { nextRunAt: null } : {}),
       },
     });

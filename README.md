@@ -12,6 +12,7 @@ cp .env.example .env   # settings; the values in it work as they are
 npm run db:up          # start PostgreSQL
 npm run db:migrate     # create the tables
 npm run seed           # load the 570 products, 4 shops and their listings
+npm run fake-server    # in a second terminal: the fake eSIM provider
 npm start              # start the system
 ```
 
@@ -30,7 +31,7 @@ curl -X POST http://localhost:3100/website/orders -H "x-api-key: local-website-k
        "items":[{"itemId":"1","sku":"WEB-CN-DAY-1GB-03D","quantity":1,"unitPriceMyr":"14.88"}]}'
 ```
 
-The provider sends its webhooks to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`. The provider's HTTP client is not written yet: until it is, every purchase gets "result unknown", so orders wait and nothing is bought.
+The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
 
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
@@ -160,6 +161,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | `docs/design.md` | The design, and why it is what it is |
 | `docs/listing-grouping.md` | Every listing, option and price, written by `npm run seed` |
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
+| `fake-server/` | The fake eSIM provider |
 | `prisma/` | Database schema, migrations, seed |
 | `src/` | The system |
 | `test/` | Tests |

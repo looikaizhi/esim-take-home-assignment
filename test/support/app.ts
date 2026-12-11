@@ -28,7 +28,10 @@ export class TestClock extends Clock {
  * The real application, but the background loop is not started, the test sets the time, and the
  * provider is the fake one.
  */
-export async function startApp({ databaseUrl = process.env.DATABASE_URL, provider = new FakeProvider() } = {}) {
+export async function startApp({
+  databaseUrl = process.env.DATABASE_URL,
+  provider = new FakeProvider() as ProviderGateway,
+} = {}) {
   const clock = new TestClock();
   const module = await Test.createTestingModule({
     imports: [
@@ -37,7 +40,7 @@ export async function startApp({ databaseUrl = process.env.DATABASE_URL, provide
         port: 0,
         websiteApiKey: testWebsiteKey,
         pricing: testPricing,
-        providerSecret,
+        provider: { baseUrl: 'http://127.0.0.1:1/openapi', accountId: 'TEST', secret: providerSecret },
       }),],
   })
     .overrideProvider(Clock)

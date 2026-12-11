@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { lockOrder } from '../orders/lock-order.js';
 import { ProviderGateway } from '../provider/provider-gateway.js';
+import { refusalOf } from '../provider/refusals.js';
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
@@ -48,7 +49,7 @@ export class PurchaseAdmin {
       include: { attempts: { orderBy: { attemptNo: 'desc' }, take: 1 } },
     });
     let retried = 0;
-    for (const card of failed.filter((c) => c.attempts[0]?.failureCode === '4010')) {
+    for (const card of failed.filter((c) => refusalOf(c.attempts[0]?.failureCode ?? null) === 'low-balance')) {
       try {
         await this.retry(card.id);
         retried++;

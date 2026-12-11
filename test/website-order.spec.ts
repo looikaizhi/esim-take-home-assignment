@@ -236,7 +236,11 @@ describe('POST /webhooks/provider', () => {
     code: '0000',
     msg: 'success',
     timestamp: '2026-01-15T04:00:05Z',
-    data: { eventType: 5, businessType: 'ESIM', data: [{ iccid: '8997250230000000001', orderStatus: 'INUSE' }] },
+    data: {
+      eventType: 5,
+      businessType: 'ESIM',
+      data: [{ orderNo: 'PV1', iccid: '8997250230000000001', orderStatus: 'INUSE', statusChangeTime: '2026-01-15T04:00:04Z' }],
+    },
   };
 
   it('stores a signed event, then answers as the provider expects', async () => {

@@ -19,7 +19,7 @@ export class ProviderWebhookController {
   @HttpCode(200)
   async receive(@Req() request: { rawBody?: Buffer }) {
     const raw = request.rawBody?.toString('utf8') ?? '';
-    if (!verifyProviderSignature(raw, this.config.providerSecret)) throw new UnauthorizedException();
+    if (!verifyProviderSignature(raw, this.config.provider.secret)) throw new UnauthorizedException();
     const body: unknown = JSON.parse(raw);
     try {
       parseProviderEvent(body);
