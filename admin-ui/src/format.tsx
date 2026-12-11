@@ -28,15 +28,15 @@ export function ago(iso: string): string {
 /** "-28.00" as "−RM 28.00". */
 export const ringgit = (amount: string) => (amount.startsWith('-') ? `−RM ${amount.slice(1)}` : `RM ${amount}`);
 
-export function ChannelTag({ order }: { order: OrderRef }) {
-  return <Tag color={channelColors[order.channel]}>{`${channels[order.channel]} ${order.channel === 'WEBSITE' ? '' : order.shopCode}`.trim()}</Tag>;
+export function ShopTag({ shop: { channel, shopCode } }: { shop: { channel: Channel; shopCode: string } }) {
+  return <Tag color={channelColors[channel]}>{channel === 'WEBSITE' ? channels[channel] : `${channels[channel]} ${shopCode}`}</Tag>;
 }
 
 export function OrderLink({ order }: { order: OrderRef }) {
   return (
     <Space size={4} wrap>
       <Typography.Link onClick={() => go('orders', order.id)}>{order.externalOrderId}</Typography.Link>
-      <ChannelTag order={order} />
+      <ShopTag shop={order} />
     </Space>
   );
 }
@@ -88,5 +88,16 @@ export function Copyable({ text }: { text: string | null }) {
     <Typography.Text copyable code style={{ whiteSpace: 'nowrap' }}>
       {text}
     </Typography.Text>
+  );
+}
+
+export function Profit({ amount, estimated }: { amount: string; estimated: boolean }) {
+  return (
+    <Space size={4}>
+      {estimated && <Tag>estimated</Tag>}
+      <Typography.Text type={amount.startsWith('-') ? 'danger' : undefined} strong>
+        {ringgit(amount)}
+      </Typography.Text>
+    </Space>
   );
 }

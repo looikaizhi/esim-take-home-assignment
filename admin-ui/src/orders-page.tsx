@@ -4,7 +4,7 @@ import type { CardDetail, Channel, OrderDetail, OrderList, OrderProfit, OrderSum
 import { ActionButton, useAct } from './act.js';
 import { post, useLoad } from './client.js';
 import { OpenRefundDialog, ProductDialog } from './dialogs.js';
-import { cardStatus, CardTags, ChannelTag, channels, Copyable, OrderLink, ringgit, time, UsageTag } from './format.js';
+import { cardStatus, CardTags, channels, Copyable, OrderLink, Profit, ringgit, ShopTag, time, UsageTag } from './format.js';
 import { RefundStatusTag } from './refund-drawer.js';
 import { go } from './route.js';
 
@@ -97,17 +97,6 @@ function inWords(cards: OrderSummary['cards']): string {
   return [...counts].map(([word, count]) => `${count} ${word}`).join(', ') || '–';
 }
 
-function Profit({ amount, estimated }: { amount: string; estimated: boolean }) {
-  return (
-    <Space size={4}>
-      {estimated && <Tag>estimated</Tag>}
-      <Typography.Text type={amount.startsWith('-') ? 'danger' : undefined} strong>
-        {ringgit(amount)}
-      </Typography.Text>
-    </Space>
-  );
-}
-
 function OrderDrawer({ id, onChanged }: { id: string | undefined; onChanged: () => Promise<void> }) {
   const { data: order, error, reload } = useLoad<OrderDetail>(id ? `orders/${id}` : null);
   const refresh = async () => {
@@ -117,7 +106,7 @@ function OrderDrawer({ id, onChanged }: { id: string | undefined; onChanged: () 
     <Drawer
       open={id !== undefined}
       size="min(960px, 100vw)"
-      title={order && <Space wrap>{`Order ${order.externalOrderId}`}<ChannelTag order={order} /></Space>}
+      title={order && <Space wrap>{`Order ${order.externalOrderId}`}<ShopTag shop={order} /></Space>}
       onClose={() => go('orders')}
     >
       {error && <Alert type="error" title={error} showIcon />}

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { channelNames } from '../catalog/listing-text.js';
+import { ProductSyncJob } from '../catalog/product-sync.js';
 import { isWaitingForAdmin } from '../fulfilment/purchase-admin.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { cardLabels } from '../orders/card-labels.js';
@@ -36,8 +37,7 @@ const about = (card: CardWithOrder): { order: OrderRef; since: string } => ({
 });
 
 /**
- * Everything that needs a person, worked out from the data each time: an entry is gone once its
- * cause is. Waiting buyers come first, then money at risk, then the rest; the oldest first in each.
+ * Everything that needs a person, worked out each time: an entry is gone once its cause is. Waiting buyers come first, then money at risk, then the rest; the oldest first in each.
  */
 @Injectable()
 export class TodoList {
@@ -45,6 +45,7 @@ export class TodoList {
     private readonly database: Database,
     private readonly clock: Clock,
     private readonly prices: PricingIssues,
+    private readonly products: ProductSyncJob,
   ) {}
 
   async list(): Promise<TodoEntry[]> {
@@ -60,6 +61,7 @@ export class TodoList {
       this.priceIssues(),
       this.failingEvents(),
       this.silentShops(),
+      this.productSync(),
     ]);
     return entries
       .flat()
@@ -270,20 +272,33 @@ export class TodoList {
       'push-error': 'A price or stock could not be published',
       'below-cost': 'A price is below cost after the fee',
     };
-    return (await this.prices.list()).map((issue) => ({
-      id: `price:${issue.kind}:${issue.sku ?? `${issue.shopCode}:${issue.listingCode}`}`,
-      urgency: issue.kind === 'push-error' ? 'other' : 'money',
-      title: titles[issue.kind],
-      detail: `${issue.sku ?? `${issue.shopCode} ${issue.listingCode}`}: ${issue.detail}`,
-      order: null,
-      since: null,
-      action: {
-        kind: 'price',
-        approve: issue.kind === 'needs-approval' ? issue.options[0]!.variationId : null,
-        publish: issue.kind === 'push-error' ? issue.listingId : null,
-        options: issue.options,
-      },
-    }));
+    // One entry for a listing and a kind of trouble, however many of its prices have it.
+    const groups = new Map<string, PricingIssue[]>();
+    for (const issue of await this.prices.list()) {
+      const id = `price:${issue.kind}:${issue.listingId}`;
+      groups.set(id, [...(groups.get(id) ?? []), issue]);
+    }
+    return [...groups].map(([id, issues]): TodoEntry => {
+      const [first] = issues as [PricingIssue];
+      const options = issues.flatMap((issue) => issue.options);
+      const more = issues.length > 1 ? `, and ${issues.length - 1} more` : '';
+      return {
+        id,
+        urgency: first.kind === 'push-error' ? 'other' : 'money',
+        title: titles[first.kind],
+        detail: `${first.sku ?? `${first.shopCode} ${first.listingCode}`}: ${first.detail}${more}`,
+        order: null,
+        since: null,
+        action: {
+          kind: 'price',
+          listingId: first.listingId,
+          // Several are to be looked at first, on the listing.
+          approve: first.kind === 'needs-approval' && options.length === 1 ? options[0]! : null,
+          publish: first.kind === 'push-error' ? first.listingId : null,
+          options,
+        },
+      };
+    });
   }
 
   private async failingEvents(): Promise<TodoEntry[]> {
@@ -317,5 +332,20 @@ export class TodoList {
       since: shop.lastPolledAt?.toISOString() ?? null,
       action: { kind: 'poll-shop', shopId: shop.id },
     }));
+  }
+
+  private async productSync(): Promise<TodoEntry[]> {
+    if (!this.products.failure) return [];
+    return [
+      {
+        id: 'product-sync',
+        urgency: 'money',
+        title: "The provider's product list could not be taken over",
+        detail: `${this.products.failure}. Prices, stock or new products may be missing. We try again every hour`,
+        order: null,
+        since: null,
+        action: { kind: 'sync-products' },
+      },
+    ];
   }
 }

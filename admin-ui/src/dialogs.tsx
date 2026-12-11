@@ -103,7 +103,7 @@ export function PriceDialog({ options, onClose, reload }: DialogProps & { option
 
   const set = async ({ variationId, priceMyr }: { variationId: string; priceMyr: string }) => {
     setBusy(true);
-    if (await act(() => post(`variations/${variationId}/price`, { priceMyr }), 'The price is set')) onClose();
+    if (await act(() => post(`variations/${variationId}/price`, { priceMyr }), 'Saved')) onClose();
     setBusy(false);
   };
   const priceOf = (variationId: string) => options.find((option) => option.variationId === variationId)?.priceMyr;

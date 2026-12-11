@@ -303,8 +303,8 @@ describe('the to-do list', () => {
       'A price changes by more than 20%',
       'WEB-CN-DATA-5GB-03D: RM 27.84 → RM 36.00 (+29.31%)',
     ]);
-    const { action } = entries.find((e) => e.detail.startsWith('WEB'))! as { action: { approve: string } };
-    await app.admin.post(`variations/${action.approve}/approve-price`).expect(204);
+    const { action } = entries.find((e) => e.detail.startsWith('WEB'))! as { action: { approve: { variationId: string; priceMyr: string } } };
+    await app.admin.post('price-changes/approve', { prices: [action.approve] }).expect(204);
     expect((await app.todo()).filter((e) => e.detail.startsWith('WEB'))).toEqual([]);
   });
 
@@ -341,7 +341,7 @@ describe('the to-do list', () => {
     const sells = (active: boolean) => db.providerProduct.update({ where: { productCode: china.dataPlan5Gb3Days }, data: { active } });
     const stock = vi.spyOn(app.marketplace('LAZADA'), 'pushStock').mockRejectedValue(new Error('Rate limited'));
     await sells(false);
-    await app.admin.post(`listings/${variation.listingId}/publish`).expect(204);
+    await app.admin.post(`listings/${variation.listingId}/publish`).expect(409);
     expect((await app.todo()).map((e) => e.detail)).toEqual(['LZ1-CN-DATA-5GB-03D: Stock: Rate limited']);
     stock.mockRestore();
     await sells(true);

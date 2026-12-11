@@ -179,14 +179,17 @@ function Remedies({ entry, reload }: { entry: TodoEntry; reload: () => Promise<v
         );
       }
       case 'price': {
-        const { approve, publish, options } = action;
+        const { listingId, approve, publish, options } = action;
         return (
           <>
-            <Button type={approve || publish ? 'default' : 'primary'} onClick={() => setDialog({ kind: 'price', options })}>
+            <Button onClick={() => setDialog({ kind: 'price', options })}>
               Set the price…
             </Button>
+            <Button type={approve || publish ? 'default' : 'primary'} onClick={() => go('listings', listingId)}>
+              Open the listing
+            </Button>
             {approve && (
-              <ActionButton type="primary" onAct={() => act(() => post(`variations/${approve}/approve-price`), 'Published')}>
+              <ActionButton type="primary" onAct={() => act(() => post('price-changes/approve', { prices: [approve] }), 'Published')}>
                 Approve
               </ActionButton>
             )}
@@ -198,6 +201,12 @@ function Remedies({ entry, reload }: { entry: TodoEntry; reload: () => Promise<v
           </>
         );
       }
+      case 'sync-products':
+        return (
+          <ActionButton type="primary" onAct={() => act(() => post('products/sync'), 'It can be read again')}>
+            Try again
+          </ActionButton>
+        );
       case 'retry-event':
         return (
           <>

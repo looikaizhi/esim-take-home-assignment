@@ -95,7 +95,7 @@ export async function syncListings(
     problems.push(...checkListing(channelNames[shop.channel], limits, code, draft.options));
   }
   if (problems.length > 0) {
-    throw new Error(`Listings of shop ${shop.code} were not saved:\n  ${problems.join('\n  ')}`);
+    throw new Error(`Listings of shop ${shop.code} were not saved: ${problems.join('; ')}`);
   }
 
   for (const [, draft] of growing) {

@@ -1,10 +1,12 @@
 /** What the admin pages get from the server. Types only: admin-ui/ imports this file too. */
 import type { OrderProfit } from '../finance/order-profit.js';
+import type { Report } from '../finance/reports.js';
 import type { AttemptStatus, Channel, RefundStatus, UnitStatus } from '../generated/prisma/client.js';
 import type { Usage } from '../provider/usage.js';
 import type { RefundEffect } from '../refunds/card-refund.js';
 import type { ProviderRefundState } from '../refunds/provider-refunds.js';
 
+export type { ReportFigures, ReportRow } from '../finance/reports.js';
 export type { ReviewedCard } from '../refunds/refunds.js';
 export type { AttemptStatus, Channel, OrderProfit, ProviderRefundState, RefundEffect, RefundStatus, UnitStatus, Usage };
 
@@ -123,6 +125,78 @@ export interface ProductOption {
   netPriceUsd: string;
 }
 
+export interface ShopOption {
+  code: string;
+  name: string;
+  channel: Channel;
+}
+
+export interface ListingSummary {
+  id: string;
+  code: string;
+  title: string;
+  optionCount: number;
+  /** What buyers see now; null before anything was published. */
+  lowestMyr: string | null;
+  highestMyr: string | null;
+  /** Its prices would break its channel's limit, so nothing of it is published. */
+  paused: boolean;
+  /** How many of its options each of these is so for. */
+  needApproval: number;
+  pushErrors: number;
+  belowCost: number;
+}
+
+export interface ListingDetail {
+  id: string;
+  title: string;
+  shopCode: string;
+  channel: Channel;
+  /** Why it is paused; null when it is not. */
+  problem: string | null;
+  options: OptionDetail[];
+}
+
+export interface OptionDetail {
+  variationId: string;
+  sku: string;
+  data: string;
+  days: number;
+  costMyr: string;
+  defaultMyr: string;
+  /** An admin's price, instead of the default. */
+  overrideMyr: string | null;
+  /** The price it should have. */
+  targetMyr: string;
+  /** The price buyers see. */
+  publishedMyr: string | null;
+  /** The provider sells it. */
+  onSale: boolean;
+  state: 'published' | 'to-publish' | 'needs-approval' | 'push-error' | 'paused';
+  /** Also while its listing is paused: approving it may mend that. */
+  needsApproval: boolean;
+  pushError: string | null;
+  /** After the channel's fee. */
+  belowCost: boolean;
+}
+
+/** A cost change that moves a price by more than 20%. */
+export interface PriceChange {
+  variationId: string;
+  sku: string;
+  listingId: string;
+  title: string;
+  shopCode: string;
+  channel: Channel;
+  publishedMyr: string;
+  newMyr: string;
+  /** Such as +28.05%. */
+  change: string;
+}
+
+/** As the server reports it, but with the destinations' names. */
+export type ReportPage = Report;
+
 export interface TodoEntry {
   /** The same as long as its cause is. */
   id: string;
@@ -145,7 +219,8 @@ export type TodoAction =
   | { kind: 'open-refund'; refundId: string }
   | { kind: 'contact-provider'; providerOrderNo: string | null; iccid: string | null }
   | { kind: 'provider-refund'; refund: ProviderRefundDetail }
-  /** Approve this option's price, or publish this listing again, or set the price of one of the options. */
-  | { kind: 'price'; approve: string | null; publish: string | null; options: { variationId: string; sku: string; priceMyr: string }[] }
+  /** Open the listing; approve the one price that waits, publish the listing again, or set the price of one of its options. */
+  | { kind: 'price'; listingId: string; approve: { variationId: string; priceMyr: string } | null; publish: string | null; options: { variationId: string; sku: string; priceMyr: string }[] }
+  | { kind: 'sync-products' }
   | { kind: 'retry-event'; eventId: string }
   | { kind: 'poll-shop'; shopId: string };

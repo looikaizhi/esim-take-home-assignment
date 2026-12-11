@@ -1,16 +1,12 @@
-import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Logger, Param, Post, UseFilters, UseGuards } from '@nestjs/common';
-import { z } from 'zod';
+import { Controller, Get, HttpCode, HttpException, HttpStatus, Logger, Param, Post, UseFilters, UseGuards } from '@nestjs/common';
+import { ProductSyncJob } from '../catalog/product-sync.js';
 import { MarketplaceOrders } from '../channels/marketplace-orders.js';
-import { PricingAdmin } from '../pricing/pricing-admin.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
-import { parseBody } from '../shared/parse-body.js';
 import { AdminGuard } from './admin.guard.js';
 import type { TodoEntry } from './api.js';
 import { RefusedFilter } from './refused.filter.js';
 import { TodoList } from './todo-list.js';
-
-const price = z.object({ priceMyr: z.string() });
 
 /** The to-do list, and the remedies that belong to no other page. */
 @Controller('admin/api')
@@ -23,7 +19,7 @@ export class TodoController {
     private readonly database: Database,
     private readonly clock: Clock,
     private readonly todo: TodoList,
-    private readonly pricing: PricingAdmin,
+    private readonly products: ProductSyncJob,
     private readonly marketplaces: MarketplaceOrders,
   ) {}
 
@@ -32,22 +28,12 @@ export class TodoController {
     return this.todo.list();
   }
 
-  @Post('variations/:id/approve-price')
+  /** Reads the provider's product list again now, instead of in an hour. */
+  @Post('products/sync')
   @HttpCode(204)
-  approvePrice(@Param('id') id: string): Promise<void> {
-    return this.pricing.approve(id);
-  }
-
-  @Post('listings/:id/publish')
-  @HttpCode(204)
-  publish(@Param('id') id: string): Promise<void> {
-    return this.pricing.publish(id);
-  }
-
-  @Post('variations/:id/price')
-  @HttpCode(204)
-  setPrice(@Param('id') id: string, @Body() body: unknown): Promise<void> {
-    return this.pricing.setOverride(id, parseBody(price, body).priceMyr);
+  async syncProducts(): Promise<void> {
+    await this.products.runNow();
+    if (this.products.failure) throw new HttpException(this.products.failure, HttpStatus.BAD_GATEWAY);
   }
 
   /** Handles a message that kept failing once more, from the start. */

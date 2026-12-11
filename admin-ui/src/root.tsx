@@ -1,10 +1,12 @@
-import { App, Badge, Button, ConfigProvider, Flex, Layout, Menu, Result, Typography } from 'antd';
+import { App, Badge, Button, ConfigProvider, Flex, Layout, Menu, Result, Space, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import type { TodoEntry } from '../../src/admin/api.js';
 import { get, post, useLoad, whenLoggedOut } from './client.js';
+import { ListingsPage } from './listings-page.js';
 import { LoginPage } from './login-page.js';
 import { OrdersPage } from './orders-page.js';
 import { RefundsPage } from './refunds-page.js';
+import { ReportPage } from './report-page.js';
 import { go, useRoute } from './route.js';
 import { TodoPage } from './todo-page.js';
 
@@ -42,6 +44,8 @@ function Pages({ onLogOut }: { onLogOut: () => void }) {
     todo: <TodoPage todo={todo} />,
     orders: <OrdersPage id={id} />,
     refunds: <RefundsPage id={id} />,
+    listings: <ListingsPage id={id} />,
+    report: <ReportPage />,
   };
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -56,9 +60,11 @@ function Pages({ onLogOut }: { onLogOut: () => void }) {
             selectedKeys={[page]}
             onClick={({ key }) => go(key)}
             items={[
-              { key: 'todo', label: <Badge count={todo.data?.length ?? 0} offset={[14, 0]} size="small">To-do</Badge> },
+              { key: 'todo', label: <Space size={6}>To-do<Badge count={todo.data?.length ?? 0} size="small" /></Space> },
               { key: 'orders', label: 'Orders' },
               { key: 'refunds', label: 'Refunds' },
+              { key: 'listings', label: 'Listings' },
+              { key: 'report', label: 'Report' },
             ]}
           />
           <Button type="text" onClick={onLogOut}>

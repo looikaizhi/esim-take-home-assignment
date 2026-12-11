@@ -90,6 +90,6 @@ function dailyQuotaGb(highSpeed: string | null | undefined): number | null {
 
 function read<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
   const result = schema.safeParse(value);
-  if (!result.success) throw new Error(`${what} is invalid:\n${z.prettifyError(result.error)}`);
+  if (!result.success) throw new Error(`${what} is invalid: ${z.prettifyError(result.error).replace(/\s*\n\s*/g, ' ')}`);
   return result.data;
 }

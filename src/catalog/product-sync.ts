@@ -4,6 +4,7 @@ import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
+import { errorLine } from '../shared/error-line.js';
 import { groupingRules } from './grouping-rules.js';
 import { syncListings } from './sync-listings.js';
 
@@ -64,6 +65,8 @@ export class ProductSyncJob implements BackgroundJob, OnModuleInit {
   readonly name = 'product sync';
   private readonly logger = new Logger(ProductSyncJob.name);
   private nextRunAt = 0; // at the start
+  /** Why the last run failed, for an admin; null when it did not. */
+  failure: string | null = null;
 
   constructor(
     private readonly sync: ProductSync,
@@ -76,13 +79,18 @@ export class ProductSyncJob implements BackgroundJob, OnModuleInit {
   }
 
   async runOnce(): Promise<void> {
+    if (this.clock.now().getTime() >= this.nextRunAt) await this.runNow();
+  }
+
+  async runNow(): Promise<void> {
     const now = this.clock.now().getTime();
-    if (now < this.nextRunAt) return;
     try {
       await this.sync.run();
       this.nextRunAt = now + DAY;
+      this.failure = null;
     } catch (error) {
       this.nextRunAt = now + RETRY_AFTER_FAILURE;
+      this.failure = errorLine(error);
       this.logger.error(`Product sync failed (${error instanceof Error ? error.name : 'unknown'})`);
     }
   }

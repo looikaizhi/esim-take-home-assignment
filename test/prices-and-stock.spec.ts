@@ -115,7 +115,7 @@ describe('prices', () => {
       ['WEB-CN-DAY-1GB-02D', 'RM 9.84 → RM 12.60 (+28.05%)'],
     ]);
 
-    await app.pricing.approve((await variation('SP1-CN-DAY-1GB-02D')).id);
+    await app.pricing.approve([{ variationId: (await variation('SP1-CN-DAY-1GB-02D')).id, priceMyr: '12.60' }]);
 
     expect(await published('SP1-CN-DAY-1GB-02D', 'SP2-CN-DAY-1GB-02D')).toEqual(['12.60', '9.84']);
 
@@ -133,7 +133,7 @@ describe('prices', () => {
     await app.publish();
     vi.spyOn(app.shopee, 'pushPrices').mockRejectedValueOnce(new Error('Rate limited'));
 
-    await expect(app.pricing.approve((await variation('SP1-CN-DAY-1GB-02D')).id)).rejects.toThrow('Rate limited');
+    await expect(app.pricing.approve([{ variationId: (await variation('SP1-CN-DAY-1GB-02D')).id, priceMyr: '12.60' }])).rejects.toThrow('Rate limited');
     expect(await published('SP1-CN-DAY-1GB-02D')).toEqual(['9.84']);
   });
 

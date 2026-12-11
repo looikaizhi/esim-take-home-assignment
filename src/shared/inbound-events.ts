@@ -2,6 +2,7 @@ import type { Logger } from '@nestjs/common';
 import type { EventSource, InboundEvent } from '../generated/prisma/client.js';
 import type { Clock } from './clock.js';
 import type { Database } from './database.js';
+import { errorLine } from './error-line.js';
 
 const MINUTE = 60_000;
 const GIVE_UP_AFTER = 20;
@@ -40,8 +41,7 @@ export async function processDueEvents(
         data: {
           tries,
           nextRunAt: tries >= GIVE_UP_AFTER ? null : new Date(clock.now().getTime() + tries * MINUTE),
-          // The first line only: the rest of a database error can hold the values it was saving.
-          error: error instanceof Error ? (error.message.trim().split('\n')[0] ?? error.name) : 'Unknown error',
+          error: errorLine(error),
         },
       });
     }

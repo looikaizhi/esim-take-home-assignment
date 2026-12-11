@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { parseMoney, type Decimal } from '../shared/money.js';
-import { planPrices, priceProblems } from './price-plan.js';
+import { planPrices, priceProblems, type PlannedPrice } from './price-plan.js';
 import { PricePublisher } from './price-publisher.js';
+import { targetPriceMyr } from './target-price.js';
 
 /** An admin asked for a price that is none, or that its channel refuses. */
 export class PriceRefused extends Error {}
@@ -20,7 +21,9 @@ export class PricingAdmin {
   /**
    * Sets this option's price on its channel, or with null goes back to the default price, which
    * then counts as approved. Publishes the listing at once. Refused when the listing's prices would
-   * then break its channel's limit. A push that fails is sent again by the publish job.
+   * then break its channel's limit, unless they do already: it can take more than one price to
+   * mend that, and none is published until it is. A price that the channel does not take now is sent
+   * again by the publish job; a default price that it does not take leaves everything as it was.
    */
   async setOverride(variationId: string, priceMyr: string | null): Promise<void> {
     const price = priceMyr === null ? null : amountOrRefuse(priceMyr);
@@ -32,30 +35,58 @@ export class PricingAdmin {
     const { listing } = variation;
     const withOverride = listing.variations.map((v) => (v.id === variationId ? { ...v, priceOverrideMyr: price } : v));
     const approved = new Set(price === null ? [variationId] : []);
-    const problems = priceProblems(listing.shop.channel, listing.code, planPrices(withOverride, this.config.pricing, approved));
-    if (problems.length > 0) throw new PriceRefused(problems.join('; '));
+    const problemsOf = (prices: PlannedPrice[]) => priceProblems(listing.shop.channel, listing.code, prices);
+    const problems = problemsOf(planPrices(withOverride, this.config.pricing, approved));
+    const isPaused = problemsOf(planPrices(listing.variations, this.config.pricing)).length > 0;
+    if (problems.length > 0 && !isPaused) throw new PriceRefused(problems.join('; '));
 
     await this.database.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: price } });
-    await this.publisher.publishPrices(listing.id, approved);
+    const published = await this.publisher.publishPrices(listing.id, approved);
+    const why = published.pushError ?? published.problems[0];
+    if (price === null && why) {
+      // Left like this it would wait for approval, as if its cost had changed.
+      await this.database.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: variation.priceOverrideMyr } });
+      throw new PriceRefused(`It keeps its price, as the default one could not be published: ${why}`);
+    }
   }
 
   /**
-   * Publishes a cost change that moved this option's price by more than 20%. An approval is not
-   * kept: when the channel does not take the price, this throws, and the admin approves again.
+   * Publishes cost changes that moved the prices of these options by more than 20%: those of one
+   * listing together, as they may keep its channel's limit only together. Each comes with the
+   * price the admin saw: one that has changed since is not published. An approval is not kept:
+   * when the channel does not take the prices, this throws once the others are published, and the
+   * admin approves again.
    */
-  async approve(variationId: string): Promise<void> {
-    const { listingId } = await this.database.listingVariation.findUniqueOrThrow({ where: { id: variationId } });
-    const { problems, pushError } = await this.publisher.publishPrices(listingId, new Set([variationId]));
-    if (problems.length > 0) throw new PriceRefused(problems.join('; '));
-    if (pushError) throw new PriceRefused(`Not published, approve again: ${pushError}`);
+  async approve(seen: { variationId: string; priceMyr: string }[]): Promise<void> {
+    const approved = new Map(seen.map(({ variationId, priceMyr }) => [variationId, priceMyr]));
+    const variations = await this.database.listingVariation.findMany({
+      where: { id: { in: [...approved.keys()] } },
+      include: { product: true, listing: { include: { shop: true } } },
+    });
+    if (variations.length < approved.size) throw new PriceRefused('One of these prices is gone: look again');
+    const refused: string[] = [];
+    for (const listing of new Map(variations.map((v) => [v.listingId, v.listing])).values()) {
+      const changed = variations.find((v) => {
+        const price = targetPriceMyr(v.product.netPriceUsd, v.priceOverrideMyr, this.config.pricing);
+        return v.listingId === listing.id && price.toFixed(2) !== approved.get(v.id);
+      });
+      if (changed) {
+        refused.push(`The price of ${changed.sku} has changed again: look at it first`);
+        continue;
+      }
+      const { problems, pushError } = await this.publisher.publishPrices(listing.id, new Set(approved.keys()));
+      refused.push(...problems);
+      if (pushError) refused.push(`${listing.title} (${listing.shop.code}) is not published, approve it again: ${pushError}`);
+    }
+    if (refused.length > 0) throw new PriceRefused(refused.join('; '));
   }
 
   /** Sends a listing's prices and stock again now, instead of waiting for the publish job. */
   async publish(listingId: string): Promise<void> {
     const { problems, pushError } = await this.publisher.publishPrices(listingId);
-    await this.publisher.publishStock(listingId);
-    if (problems.length > 0) throw new PriceRefused(problems.join('; '));
-    if (pushError) throw new PriceRefused(`Not published: ${pushError}`);
+    const stockError = await this.publisher.publishStock(listingId);
+    const why = [...problems, pushError, stockError].filter((reason) => reason !== null);
+    if (why.length > 0) throw new PriceRefused(`Not published: ${why.join('; ')}`);
   }
 }
 

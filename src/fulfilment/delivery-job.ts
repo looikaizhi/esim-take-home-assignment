@@ -31,6 +31,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
   async runOnce(): Promise<void> {
     const issued = await this.database.esimUnit.findMany({
       where: { status: 'ISSUED', ...noRefund },
+      orderBy: [{ issuedAt: 'asc' }, { id: 'asc' }],
       select: { id: true, orderItem: { select: { order: { select: { id: true, shop: true } } } } },
     });
     for (const card of issued) {

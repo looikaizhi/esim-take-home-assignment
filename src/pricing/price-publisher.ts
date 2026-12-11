@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Marketplaces } from '../channels/marketplace.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
+import { errorLine } from '../shared/error-line.js';
 import { planPrices, priceProblems } from './price-plan.js';
 
 /**
@@ -43,7 +44,7 @@ export class PricePublisher {
         );
       }
     } catch (error) {
-      const pushError = `${PRICE}${firstLine(error)}`;
+      const pushError = `${PRICE}${errorLine(error)}`;
       await this.database.listingVariation.updateMany({ where: { listingId }, data: { pushError } });
       return { problems: [], pushError };
     }
@@ -56,8 +57,9 @@ export class PricePublisher {
     return { problems: [], pushError: null };
   }
 
-  /** In stock while the provider sells its product. */
-  async publishStock(listingId: string): Promise<void> {
+  /** In stock while the provider sells its product. Returns why the channel did not take it, if so. */
+  async publishStock(listingId: string): Promise<string | null> {
+    let stockError: string | null = null;
     const listing = await this.database.listing.findUniqueOrThrow({
       where: { id: listingId },
       include: { shop: true, variations: { include: { product: true } } },
@@ -74,9 +76,11 @@ export class PricePublisher {
           clearErrors(this.database, { id: variation.id }, STOCK),
         ]);
       } catch (error) {
-        await this.database.listingVariation.update({ where: { id: variation.id }, data: { pushError: `${STOCK}${firstLine(error)}` } });
+        stockError = `${STOCK}${errorLine(error)}`;
+        await this.database.listingVariation.update({ where: { id: variation.id }, data: { pushError: stockError } });
       }
     }
+    return stockError;
   }
 }
 
@@ -93,8 +97,4 @@ export interface PublishResult {
   problems: string[];
   /** Why the channel did not take them; the job sends them again. */
   pushError: string | null;
-}
-
-function firstLine(error: unknown): string {
-  return error instanceof Error ? (error.message.trim().split('\n')[0] ?? error.name) : 'Unknown error';
 }
