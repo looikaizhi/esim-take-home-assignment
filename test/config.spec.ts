@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/shared/config.js';
+import { Decimal } from '../src/shared/money.js';
 
 const complete = {
   DATABASE_URL: 'postgresql://esim:secret@127.0.0.1:5433/esim',
   PORT: '3100',
+  WEBSITE_API_KEY: 'a-key-of-at-least-32-characters-x',
+  PRICE_MARKUP: '1.5',
+  USD_TO_MYR: '4.4321',
 };
 
 describe('loadConfig', () => {
@@ -11,10 +15,12 @@ describe('loadConfig', () => {
     expect(loadConfig(complete)).toEqual({
       databaseUrl: 'postgresql://esim:secret@127.0.0.1:5433/esim',
       port: 3100,
+      websiteApiKey: 'a-key-of-at-least-32-characters-x',
+      pricing: { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.4321') },
     });
   });
 
-  it.each(['DATABASE_URL', 'PORT'])('names %s when it is missing or empty', (name) => {
+  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'PRICE_MARKUP', 'USD_TO_MYR'])('names %s when it is missing or empty', (name) => {
     expect(() => loadConfig({ ...complete, [name]: undefined })).toThrow(`${name} is missing`);
     expect(() => loadConfig({ ...complete, [name]: '' })).toThrow(`${name} is missing`);
   });
@@ -27,6 +33,11 @@ describe('loadConfig', () => {
     ['DATABASE_URL', 'mysql://secret@host/db'],
     ['PORT', 'abc'],
     ['PORT', '99999'],
+    ['WEBSITE_API_KEY', 'too-short'],
+    ['PRICE_MARKUP', '1,5'],
+    ['PRICE_MARKUP', '0.00'],
+    ['USD_TO_MYR', '-4'],
+    ['USD_TO_MYR', 'abc'],
   ])('names %s when it is invalid, without printing its value', (name, value) => {
     const load = () => loadConfig({ ...complete, [name]: value });
     expect(load).toThrow(`${name} is invalid`);

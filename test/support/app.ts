@@ -3,7 +3,11 @@ import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
 import { Clock } from '../../src/shared/clock.js';
+import { Decimal } from '../../src/shared/money.js';
 import { requireTestDatabase } from './test-database.js';
+
+export const testPricing = { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.00') };
+export const testWebsiteKey = 'test-website-key-of-32-characters';
 
 /** Time stands still until a test moves it. */
 export class TestClock extends Clock {
@@ -22,7 +26,13 @@ export class TestClock extends Clock {
 export async function startApp(databaseUrl = process.env.DATABASE_URL) {
   const clock = new TestClock();
   const module = await Test.createTestingModule({
-    imports: [AppModule.with({ databaseUrl: requireTestDatabase(databaseUrl), port: 0 })],
+    imports: [
+      AppModule.with({
+        databaseUrl: requireTestDatabase(databaseUrl),
+        port: 0,
+        websiteApiKey: testWebsiteKey,
+        pricing: testPricing,
+      }),],
   })
     .overrideProvider(Clock)
     .useValue(clock)

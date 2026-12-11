@@ -1,14 +1,22 @@
-import { readFileSync } from 'node:fs';
-import { importProducts } from '../src/catalog/import-products.js';
-import { parseProductList } from '../src/provider/product-list.js';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { renderGroupingReport } from '../src/catalog/grouping-report.js';
 import { Database } from '../src/shared/database.js';
 import { loadConfigOrExit } from '../src/shared/environment.js';
+import { seedCatalogue } from './seed-catalogue.js';
 
-const database = new Database(loadConfigOrExit());
+const config = loadConfigOrExit();
+const database = new Database(config);
 try {
-  const products = parseProductList(JSON.parse(readFileSync('data/provider-products.json', 'utf8')));
-  await importProducts(database, products);
-  console.log(`Products in the database: ${await database.providerProduct.count()}`);
+  await seedCatalogue(database, JSON.parse(readFileSync('data/provider-products.json', 'utf8')), config.pricing);
+  writeFileSync('docs/listing-grouping.md', await renderGroupingReport(database, config.pricing));
+
+  const shops = await database.shop.findMany({ include: { listings: { include: { _count: { select: { variations: true } } } } }, orderBy: { code: 'asc' } });
+  console.log(`Products: ${await database.providerProduct.count()}`);
+  for (const shop of shops) {
+    const options = shop.listings.reduce((sum, listing) => sum + listing._count.variations, 0);
+    console.log(`Shop ${shop.code}: ${shop.listings.length} listings, ${options} options`);
+  }
+  console.log('Wrote docs/listing-grouping.md');
 } finally {
   await database.$disconnect();
 }
