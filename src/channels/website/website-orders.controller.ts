@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { OrderConflict, OrderIntake } from '../../orders/order-intake.js';
+import { OrderIntake } from '../../orders/order-intake.js';
 import { Database } from '../../shared/database.js';
 import { parseMoney } from '../../shared/money.js';
 import { WebsiteKeyGuard } from './website-key.guard.js';
@@ -36,6 +36,15 @@ const paidOrder = z.object({
     )
     .min(1)
     .refine((items) => new Set(items.map((item) => item.itemId)).size === items.length, 'item ids must differ'),
+  buyer: z
+    .object({
+      id: z.string().min(1),
+      name: z.string().min(1).nullish(),
+      email: z.string().min(1).nullish(),
+      phone: z.string().min(1).nullish(),
+      region: z.string().min(1).nullish(),
+    })
+    .nullish(),
 });
 
 @Controller('website/orders')
@@ -52,24 +61,31 @@ export class WebsiteOrdersController {
   async place(@Body() body: unknown) {
     const parsed = paidOrder.safeParse(body);
     if (!parsed.success) throw new BadRequestException(z.prettifyError(parsed.error));
-    const { orderId, placedAt, paidAt, totalPaidMyr, items } = parsed.data;
-    try {
-      const order = await this.intake.receive(await websiteShop(this.database), {
-        externalOrderId: orderId,
-        placedAt,
-        paidAt,
-        buyerPaidMyr: totalPaidMyr,
-        items: items.map((item) => ({
-          externalItemId: item.itemId,
-          sku: item.sku,
-          quantity: item.quantity,
-          unitPriceMyr: item.unitPriceMyr,
-        })),
-      });
-      return { orderId: order.externalOrderId, orderPage: `/orders/${order.pageToken}` };
-    } catch (error) {
-      if (error instanceof OrderConflict) throw new ConflictException(error.message);
-      throw error;
-    }
+    const { orderId, placedAt, paidAt, totalPaidMyr, items, buyer } = parsed.data;
+    const { order, changedAfterPayment } = await this.intake.receive(await websiteShop(this.database), {
+      externalOrderId: orderId,
+      status: 'PAID', // the website calls us only once the buyer has paid
+      channelStatus: 'PAID',
+      placedAt,
+      paidAt,
+      buyerPaidMyr: totalPaidMyr,
+      items: items.map((item) => ({
+        externalItemId: item.itemId,
+        sku: item.sku,
+        quantity: item.quantity,
+        unitPriceMyr: item.unitPriceMyr,
+      })),
+      buyer: buyer
+        ? {
+            id: buyer.id,
+            name: buyer.name ?? null,
+            email: buyer.email ?? null,
+            phone: buyer.phone ?? null,
+            region: buyer.region ?? null,
+          }
+        : null,
+    });
+    if (changedAfterPayment) throw new ConflictException(`Order ${orderId} was received before with different content`);
+    return { orderId: order.externalOrderId, orderPage: `/orders/${order.pageToken}` };
   }
 }

@@ -42,6 +42,23 @@ export class PurchaseAdmin {
     });
   }
 
+  /** Buys the cards of an item whose SKU we did not know, as the product the admin picked. */
+  pickProduct(orderItemId: string, productCode: string): Promise<void> {
+    return this.database.$transaction(async (tx) => {
+      const item = await tx.orderItem.findUniqueOrThrow({ where: { id: orderItemId } });
+      await lockOrder(tx, item.orderId);
+      const order = await tx.order.findUniqueOrThrow({ where: { id: item.orderId } });
+      if (!order.paidAt || order.cancelledAt) throw new PurchaseRefused(`Order ${order.id} is not paid, or is cancelled`);
+      await tx.providerProduct.findUniqueOrThrow({ where: { productCode } });
+      const picked = await tx.orderItem.updateMany({ where: { id: orderItemId, productCode: null }, data: { productCode } });
+      if (picked.count === 0) throw new PurchaseRefused(`Item ${orderItemId} has a product already`);
+      const cards = await tx.esimUnit.findMany({ where: { orderItemId, status: 'QUEUED', attempts: { none: {} } } });
+      for (const card of cards) {
+        await createAttempt(tx, card.id, productCode, this.config.pricing.usdToMyr, this.clock.now());
+      }
+    });
+  }
+
   /** After a top-up: retries every card that failed because the balance was too low. Returns how many. */
   async retryAfterTopUp(): Promise<number> {
     const failed = await this.database.esimUnit.findMany({

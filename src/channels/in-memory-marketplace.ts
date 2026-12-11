@@ -1,0 +1,50 @@
+import { Injectable } from '@nestjs/common';
+import type { Channel, Shop } from '../generated/prisma/client.js';
+import type { ChannelOrder } from '../orders/channel-order.js';
+import { chatMessage } from './chat-message.js';
+import { Marketplaces, type DeliverableCard, type MarketplaceAdapter } from './marketplace.js';
+
+/**
+ * Shopee or Lazada, in memory, until their clients are written: as agreed in the design, orders
+ * run through it until then. It holds what it is given, which is nothing outside tests.
+ */
+export class InMemoryMarketplace implements MarketplaceAdapter {
+  private readonly orders = new Map<string, { order: ChannelOrder; updatedAt: Date }>();
+  readonly polls: { shopCode: string; from: Date; to: Date }[] = [];
+  readonly messages: { shopCode: string; externalOrderId: string; text: string }[] = [];
+  readonly shipped: { shopCode: string; externalOrderId: string }[] = [];
+
+  /** The platform now holds this version of the order, last changed at updatedAt. */
+  put(shop: Shop, order: ChannelOrder, updatedAt: Date): void {
+    this.orders.set(`${shop.id}|${order.externalOrderId}`, { order, updatedAt });
+  }
+
+  async listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]> {
+    this.polls.push({ shopCode: shop.code, from, to });
+    return [...this.orders.entries()]
+      .filter(([key, { updatedAt }]) => key.startsWith(`${shop.id}|`) && updatedAt >= from && updatedAt <= to)
+      .map(([, { order }]) => order.externalOrderId);
+  }
+
+  async fetchOrder(shop: Shop, externalOrderId: string): Promise<ChannelOrder | null> {
+    return this.orders.get(`${shop.id}|${externalOrderId}`)?.order ?? null;
+  }
+
+  async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {
+    this.messages.push({ shopCode: shop.code, externalOrderId, text: chatMessage(card) });
+  }
+
+  async markShipped(shop: Shop, externalOrderId: string): Promise<void> {
+    this.shipped.push({ shopCode: shop.code, externalOrderId });
+  }
+}
+
+@Injectable()
+export class InMemoryMarketplaces extends Marketplaces {
+  private readonly byChannel = { SHOPEE: new InMemoryMarketplace(), LAZADA: new InMemoryMarketplace() };
+
+  adapterFor(channel: Channel): InMemoryMarketplace {
+    if (channel === 'WEBSITE') throw new Error('The website is not a marketplace');
+    return this.byChannel[channel];
+  }
+}

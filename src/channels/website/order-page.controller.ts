@@ -1,5 +1,6 @@
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
 import { planName } from '../../catalog/listing-text.js';
+import { byItemId, cardLabels } from '../../orders/card-labels.js';
 import { Database } from '../../shared/database.js';
 
 /** The buyer's order page, opened with the random token from its address. */
@@ -23,20 +24,15 @@ export class OrderPageController {
         p,
       ]),
     );
-    // "Card 1 of 3" counts the cards of the same SKU across the order.
-    const totals = new Map<string, number>();
-    for (const item of order.items) totals.set(item.sellerSku, (totals.get(item.sellerSku) ?? 0) + item.quantity);
-    const counted = new Map<string, number>();
+    const labels = cardLabels(order.items);
 
     return {
       orderId: order.externalOrderId,
-      cards: order.items.flatMap((item) => {
+      cards: order.items.sort(byItemId).flatMap((item) => {
         const product = item.productCode ? products.get(item.productCode) : undefined;
         return item.units.map((card) => {
-          const number = (counted.get(item.sellerSku) ?? 0) + 1;
-          counted.set(item.sellerSku, number);
           const shown = {
-            card: `Card ${number} of ${totals.get(item.sellerSku)}`,
+            card: labels.get(card.id)!,
             plan: product ? planName(product) : 'Unknown plan',
           };
           // Only a delivered card shows its QR code.

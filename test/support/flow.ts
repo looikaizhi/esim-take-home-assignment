@@ -1,10 +1,14 @@
 import request from 'supertest';
 import { onTestFinished } from 'vitest';
+import { InMemoryMarketplaces } from '../../src/channels/in-memory-marketplace.js';
+import { Marketplaces } from '../../src/channels/marketplace.js';
+import { MarketplaceEventsJob, MarketplaceOrders, MarketplacePollJob } from '../../src/channels/marketplace-orders.js';
 import { DeliveryJob } from '../../src/fulfilment/delivery-job.js';
 import { ProviderEventsJob } from '../../src/fulfilment/provider-events-job.js';
 import { PurchaseAdmin } from '../../src/fulfilment/purchase-admin.js';
 import { PurchaseJob } from '../../src/fulfilment/purchase-job.js';
-import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import type { Channel, PrismaClient, Shop } from '../../src/generated/prisma/client.js';
+import { BuyerDetailsPurgeJob } from '../../src/orders/buyer-details-purge-job.js';
 import { startApp, testWebsiteKey } from './app.js';
 import type { ProviderGateway } from '../../src/provider/provider-gateway.js';
 
@@ -38,6 +42,12 @@ export async function startFlow(provider: ProviderGateway) {
     events: () => started.app.get(ProviderEventsJob).runOnce(),
     deliveries: () => started.app.get(DeliveryJob).runOnce(),
     admin: started.app.get(PurchaseAdmin),
+    marketplace: (channel: Channel) => (started.app.get(Marketplaces) as InMemoryMarketplaces).adapterFor(channel),
+    push: (shop: Shop, externalOrderId: string) =>
+      started.app.get(MarketplaceOrders).recordPush(shop, externalOrderId, `{"order":"${externalOrderId}","at":${Math.random()}}`),
+    marketplaceEvents: () => started.app.get(MarketplaceEventsJob).runOnce(),
+    polls: () => started.app.get(MarketplacePollJob).runOnce(),
+    purgeBuyerDetails: () => started.app.get(BuyerDetailsPurgeJob).runOnce(),
     /** Sends the provider's webhook for this key and acts on it. */
     async notify(raw: string) {
       await this.sendWebhook(raw).expect(200);

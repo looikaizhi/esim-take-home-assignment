@@ -1,23 +1,22 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type Order, type OrderItem, type Shop } from '../generated/prisma/client.js';
+import { createAttempt } from '../fulfilment/attempts.js';
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import type { Decimal } from '../shared/money.js';
-import { createAttempt } from '../fulfilment/attempts.js';
+import { Secrets } from '../shared/secrets.js';
+import type { BuyerDetails, ChannelOrder } from './channel-order.js';
+import { lockOrder } from './lock-order.js';
 
-/** A paid order as a channel sends it, in our own words. */
-export interface PaidOrder {
-  externalOrderId: string;
-  placedAt: Date;
-  paidAt: Date;
-  buyerPaidMyr: Decimal;
-  items: { externalItemId: string; sku: string; quantity: number; unitPriceMyr: Decimal }[];
+export interface Received {
+  order: Order;
+  /** Paid already, and sent again with different items: nothing was bought or refunded for that. */
+  changedAfterPayment: boolean;
 }
 
-/** The same order id arrived again with different content. */
-export class OrderConflict extends Error {}
+const KEEP_BUYER_DETAILS_MS = 90 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class OrderIntake {
@@ -25,110 +24,189 @@ export class OrderIntake {
     private readonly database: Database,
     private readonly clock: Clock,
     private readonly config: Config,
+    private readonly secrets: Secrets,
   ) {}
 
   /**
-   * Saves a paid order with one card per unit, each with its first purchase attempt and its
-   * idempotency key, so that the key exists before the provider is ever called. A card whose SKU
-   * we do not know is saved without an attempt: an admin picks its product. The same order sent
-   * again returns the saved one.
+   * Saves what a channel reports about an order. An unpaid order is recorded only. Once paid, each
+   * unit gets a card with its first purchase attempt and its idempotency key, so that the key
+   * exists before the provider is ever called; a card whose SKU we do not know gets no attempt
+   * until an admin picks its product. A cancelled order never buys again, whatever arrives later.
+   * A paid order whose items changed since buys and refunds nothing for the change: it comes back
+   * with changedAfterPayment, for the caller to refuse or flag. On the website, any other change
+   * counts too; a platform may adjust its amounts after payment.
    */
-  async receive(shop: Shop, order: PaidOrder): Promise<Order> {
-    const saved = await this.find(shop.id, order.externalOrderId);
-    if (saved) return sameOrThrow(saved, order);
+  async receive(shop: Shop, order: ChannelOrder): Promise<Received> {
     try {
-      return await this.save(shop, order);
+      return await this.receiveOnce(shop, order);
     } catch (error) {
       const sentTwiceAtOnce = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
       if (!sentTwiceAtOnce) throw error;
-      return sameOrThrow((await this.find(shop.id, order.externalOrderId))!, order);
+      return this.receiveOnce(shop, order); // the other one saved it: now it is an update
     }
   }
 
-  private find(shopId: string, externalOrderId: string) {
-    return this.database.order.findUnique({
-      where: { shopId_externalOrderId: { shopId, externalOrderId } },
-      include: { items: true },
+  /** Something an admin must look at. The first note stays. */
+  async flagForReview(orderId: string, note: string): Promise<void> {
+    await this.database.order.updateMany({ where: { id: orderId, reviewNote: null }, data: { reviewNote: note } });
+  }
+
+  private receiveOnce(shop: Shop, order: ChannelOrder): Promise<Received> {
+    return this.database.$transaction(async (tx) => {
+      const where = { shopId_externalOrderId: { shopId: shop.id, externalOrderId: order.externalOrderId } };
+      const found = await tx.order.findUnique({ where });
+      if (!found) return { order: await this.create(tx, shop, order), changedAfterPayment: false };
+      await lockOrder(tx, found.id);
+      const saved = await tx.order.findUniqueOrThrow({ where, include: { items: true } });
+      return this.update(tx, shop, saved, order);
     });
   }
 
-  private save(shop: Shop, order: PaidOrder): Promise<Order> {
-    return this.database.$transaction(async (tx) => {
-      const variations = await tx.listingVariation.findMany({
-        where: { sku: { in: order.items.map((item) => item.sku) }, listing: { shopId: shop.id } },
-      });
-      const bySku = new Map(variations.map((variation) => [variation.sku, variation]));
-      const now = this.clock.now();
+  private async create(tx: Prisma.TransactionClient, shop: Shop, order: ChannelOrder): Promise<Order> {
+    const created = await tx.order.create({
+      data: {
+        shopId: shop.id,
+        externalOrderId: order.externalOrderId,
+        channelStatus: order.channelStatus,
+        placedAt: order.placedAt,
+        paidAt: this.paidAt(order),
+        cancelledAt: order.status === 'CANCELLED' ? this.clock.now() : null,
+        buyerPaidMyr: order.buyerPaidMyr,
+        // Opens the buyer's order page. Random, so that knowing the order id is not enough.
+        pageToken: shop.channel === 'WEBSITE' ? randomBytes(32).toString('base64url') : null,
+        items: { create: await this.items(tx, shop, order) },
+      },
+      include: { items: true },
+    });
+    await this.keepBuyerDetails(tx, shop, created, order);
+    if (order.status === 'PAID') await this.addCards(tx, created.items);
+    return created;
+  }
 
-      const saved = await tx.order.create({
+  private async update(
+    tx: Prisma.TransactionClient,
+    shop: Shop,
+    saved: Order & { items: OrderItem[] },
+    order: ChannelOrder,
+  ): Promise<Received> {
+    const unchanged = { order: saved, changedAfterPayment: false };
+    if (saved.cancelledAt) return unchanged;
+    await this.keepBuyerDetails(tx, shop, saved, order);
+    if (order.status === 'CANCELLED') {
+      await tx.order.updateMany({ where: { id: saved.id, cancelledAt: null }, data: { cancelledAt: this.clock.now(), channelStatus: order.channelStatus } });
+      return unchanged;
+    }
+    if (!saved.paidAt) {
+      // Unpaid, so nothing was bought yet: the order as it is now replaces what we had.
+      await tx.orderItem.deleteMany({ where: { orderId: saved.id } });
+      const updated = await tx.order.update({
+        where: { id: saved.id },
         data: {
-          shopId: shop.id,
-          externalOrderId: order.externalOrderId,
-          channelStatus: 'PAID',
-          placedAt: order.placedAt,
-          paidAt: order.paidAt,
+          channelStatus: order.channelStatus,
+          paidAt: this.paidAt(order),
           buyerPaidMyr: order.buyerPaidMyr,
-          // Opens the buyer's order page. Random, so that knowing the order id is not enough.
-          pageToken: shop.channel === 'WEBSITE' ? randomBytes(32).toString('base64url') : null,
-          items: {
-            create: order.items.map((item) => ({
-              externalItemId: item.externalItemId,
-              sellerSku: item.sku,
-              listingVariationId: bySku.get(item.sku)?.id ?? null,
-              productCode: bySku.get(item.sku)?.productCode ?? null,
-              unitPriceMyr: item.unitPriceMyr,
-              quantity: item.quantity,
-            })),
-          },
+          items: { create: await this.items(tx, shop, order) },
         },
         include: { items: true },
       });
+      if (order.status === 'PAID') await this.addCards(tx, updated.items);
+      return { order: updated, changedAfterPayment: false };
+    }
+    const strict = shop.channel === 'WEBSITE';
+    const changedAfterPayment =
+      shape(saved, saved.items, strict) !== shape({ ...order, paidAt: order.paidAt ?? saved.paidAt }, order.items.map(asSaved), strict);
+    // Its status still follows the channel; its items, which decided what was bought, do not.
+    if (saved.channelStatus !== order.channelStatus && !(strict && changedAfterPayment)) {
+      await tx.order.update({ where: { id: saved.id }, data: { channelStatus: order.channelStatus } });
+    }
+    return { order: saved, changedAfterPayment };
+  }
 
-      for (const item of saved.items) {
-        const cards = await tx.esimUnit.createManyAndReturn({
-          data: Array.from({ length: item.quantity }, (_, index) => ({ orderItemId: item.id, seq: index + 1 })),
-        });
-        if (!item.productCode) continue;
-        for (const card of cards) {
-          await createAttempt(tx, card.id, item.productCode, this.config.pricing.usdToMyr, now);
-        }
-      }
-      return saved;
+  /** A paid order without a payment time from its channel counts as paid when we heard of it. */
+  private paidAt(order: ChannelOrder): Date | null {
+    return order.status === 'PAID' ? (order.paidAt ?? this.clock.now()) : null;
+  }
+
+  /**
+   * The buyer's region, whether they bought from this shop before, and their details, encrypted:
+   * once, when they first arrive. A platform can hide them until the order is paid.
+   */
+  private async keepBuyerDetails(tx: Prisma.TransactionClient, shop: Shop, saved: Order, order: ChannelOrder) {
+    if (!order.buyer || (await tx.orderBuyerPii.count({ where: { orderId: saved.id } })) > 0) return;
+    const buyerIdHash = this.secrets.hashBuyerId(shop.channel, order.buyer.id);
+    const earlier = await tx.orderBuyerPii.count({
+      where: { buyerIdHash, orderId: { not: saved.id }, order: { shopId: shop.id, paidAt: { not: null } } },
+    });
+    await tx.order.update({
+      where: { id: saved.id },
+      data: {
+        buyerRegion: order.buyer.region,
+        isRepeatBuyer: earlier > 0,
+        buyerPii: { create: this.sealed(order.buyer, buyerIdHash, order.placedAt) },
+      },
     });
   }
-}
 
-function sameOrThrow(saved: Order & { items: OrderItem[] }, order: PaidOrder): Order {
-  const savedShape = shape({
-    placedAt: saved.placedAt,
-    paidAt: saved.paidAt,
-    paid: saved.buyerPaidMyr,
-    items: saved.items.map((i) => [i.externalItemId, i.sellerSku, i.quantity, i.unitPriceMyr]),
-  });
-  const orderShape = shape({
-    placedAt: order.placedAt,
-    paidAt: order.paidAt,
-    paid: order.buyerPaidMyr,
-    items: order.items.map((i) => [i.externalItemId, i.sku, i.quantity, i.unitPriceMyr]),
-  });
-  if (savedShape !== orderShape) {
-    throw new OrderConflict(`Order ${order.externalOrderId} was received before with different content`);
+  private async items(tx: Prisma.TransactionClient, shop: Shop, order: ChannelOrder) {
+    const variations = await tx.listingVariation.findMany({
+      where: { sku: { in: order.items.map((item) => item.sku) }, listing: { shopId: shop.id } },
+    });
+    const bySku = new Map(variations.map((variation) => [variation.sku, variation]));
+    return order.items.map((item) => ({
+      externalItemId: item.externalItemId,
+      sellerSku: item.sku,
+      listingVariationId: bySku.get(item.sku)?.id ?? null,
+      productCode: bySku.get(item.sku)?.productCode ?? null,
+      unitPriceMyr: item.unitPriceMyr,
+      quantity: item.quantity,
+    }));
   }
-  return saved;
+
+  private async addCards(tx: Prisma.TransactionClient, items: OrderItem[]): Promise<void> {
+    const now = this.clock.now();
+    for (const item of items) {
+      const cards = await tx.esimUnit.createManyAndReturn({
+        data: Array.from({ length: item.quantity }, (_, index) => ({ orderItemId: item.id, seq: index + 1 })),
+      });
+      if (!item.productCode) continue;
+      for (const card of cards) await createAttempt(tx, card.id, item.productCode, this.config.pricing.usdToMyr, now);
+    }
+  }
+
+  /** The buyer's details, encrypted, to be deleted 90 days after the order was placed. */
+  private sealed(buyer: BuyerDetails, buyerIdHash: string, placedAt: Date) {
+    const seal = (text: string | null) => (text === null ? null : this.secrets.encrypt(text));
+    return {
+      buyerIdHash,
+      buyerIdEnc: seal(buyer.id),
+      nameEnc: seal(buyer.name),
+      phoneEnc: seal(buyer.phone),
+      emailEnc: seal(buyer.email),
+      keyVersion: this.secrets.keyVersion,
+      purgeAfter: new Date(placedAt.getTime() + KEEP_BUYER_DETAILS_MS),
+    };
+  }
 }
 
-function shape(order: {
-  placedAt: Date;
-  paidAt: Date | null;
-  paid: Decimal | null;
-  items: [string, string, number, Decimal][];
-}): string {
+const asSaved = (item: ChannelOrder['items'][number]) => ({
+  externalItemId: item.externalItemId,
+  sellerSku: item.sku,
+  quantity: item.quantity,
+  unitPriceMyr: item.unitPriceMyr,
+});
+
+/** What must not change once an order is paid: its items, and on the website everything else too. */
+function shape(
+  order: { placedAt: Date; paidAt: Date | null; buyerPaidMyr: Decimal | null },
+  items: { externalItemId: string; sellerSku: string; quantity: number; unitPriceMyr: Decimal }[],
+  strict: boolean,
+): string {
   return JSON.stringify({
-    placedAt: order.placedAt.toISOString(),
-    paidAt: order.paidAt?.toISOString() ?? null,
-    paid: order.paid?.toFixed(2) ?? null,
-    items: order.items
-      .map(([id, sku, quantity, price]) => [id, sku, quantity, price.toFixed(2)])
+    ...(strict
+      ? { placedAt: order.placedAt.toISOString(), paidAt: order.paidAt?.toISOString() ?? null, paid: order.buyerPaidMyr?.toFixed(2) ?? null }
+      : {}),
+    items: items
+      .map((i) => [i.externalItemId, i.sellerSku, i.quantity, i.unitPriceMyr.toFixed(2)])
       .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1)),
   });
 }

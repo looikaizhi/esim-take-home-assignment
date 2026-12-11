@@ -3,6 +3,7 @@ import { BackgroundLoop } from './background-loop.js';
 import { Clock, SystemClock } from './clock.js';
 import { Config } from './config.js';
 import { Database } from './database.js';
+import { Secrets } from './secrets.js';
 
 @Global()
 @Module({})
@@ -13,6 +14,7 @@ export class SharedModule {
       { provide: Clock, useClass: SystemClock },
       Database,
       BackgroundLoop,
+      Secrets,
     ];
     return { module: SharedModule, providers, exports: providers };
   }

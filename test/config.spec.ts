@@ -11,6 +11,8 @@ const complete = {
   PROVIDER_BASE_URL: 'http://127.0.0.1:3200/openapi/',
   PROVIDER_ACCOUNT_ID: 'CHANNEL_001',
   PROVIDER_SECRET: 'provider-secret',
+  ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  ENCRYPTION_KEY_VERSION: '2',
 };
 
 describe('loadConfig', () => {
@@ -21,10 +23,11 @@ describe('loadConfig', () => {
       websiteApiKey: 'a-key-of-at-least-32-characters-x',
       pricing: { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.4321') },
       provider: { baseUrl: 'http://127.0.0.1:3200/openapi', accountId: 'CHANNEL_001', secret: 'provider-secret' },
+      encryption: { key: Buffer.alloc(32, 7).toString('base64'), version: 2 },
     });
   });
 
-  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_BASE_URL', 'PROVIDER_ACCOUNT_ID', 'PROVIDER_SECRET'])('names %s when it is missing or empty', (name) => {
+  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_BASE_URL', 'PROVIDER_ACCOUNT_ID', 'PROVIDER_SECRET', 'ENCRYPTION_KEY', 'ENCRYPTION_KEY_VERSION'])('names %s when it is missing or empty', (name) => {
     expect(() => loadConfig({ ...complete, [name]: undefined })).toThrow(`${name} is missing`);
     expect(() => loadConfig({ ...complete, [name]: '' })).toThrow(`${name} is missing`);
   });
@@ -43,6 +46,8 @@ describe('loadConfig', () => {
     ['USD_TO_MYR', '-4'],
     ['USD_TO_MYR', 'abc'],
     ['PROVIDER_BASE_URL', 'ftp://provider.example'],
+    ['ENCRYPTION_KEY', Buffer.alloc(16, 7).toString('base64')],
+    ['ENCRYPTION_KEY_VERSION', '0'],
   ])('names %s when it is invalid, without printing its value', (name, value) => {
     const load = () => loadConfig({ ...complete, [name]: value });
     expect(load).toThrow(`${name} is invalid`);

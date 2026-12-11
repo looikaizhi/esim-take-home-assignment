@@ -1,4 +1,5 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { MarketplaceModule } from './channels/marketplace.module.js';
 import { WebsiteModule } from './channels/website/website.module.js';
 import { FulfilmentModule } from './fulfilment/fulfilment.module.js';
 import { ProviderModule } from './provider/provider.module.js';
@@ -11,7 +12,7 @@ export class AppModule {
   static with(config: Config): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.with(config), ProviderModule, FulfilmentModule, WebsiteModule],
+      imports: [SharedModule.with(config), ProviderModule, FulfilmentModule, MarketplaceModule, WebsiteModule],
       controllers: [HealthController],
     };
   }

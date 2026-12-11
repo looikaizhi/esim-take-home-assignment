@@ -33,6 +33,10 @@ curl -X POST http://localhost:3100/website/orders -H "x-api-key: local-website-k
 
 The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
 
+Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Until the Shopee and Lazada clients are written, both run through an in-memory stand-in, which holds no orders outside the tests.
+
+Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after the order was placed; their region, and whether they bought from the shop before, stay. Logs carry ids only.
+
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.

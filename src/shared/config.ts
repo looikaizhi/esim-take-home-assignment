@@ -17,6 +17,8 @@ const variables = z.object({
   PROVIDER_BASE_URL: z.url({ protocol: /^https?$/ }),
   PROVIDER_ACCOUNT_ID: z.string().min(1),
   PROVIDER_SECRET: z.string().min(1),
+  ENCRYPTION_KEY: z.base64().refine((key) => Buffer.from(key, 'base64').length === 32, 'must be 32 bytes, in base64'),
+  ENCRYPTION_KEY_VERSION: z.string().regex(/^[1-9]\d*$/, 'must be a whole number from 1').transform(Number),
 });
 
 /** Also the injection token, which is why it is a class. */
@@ -31,6 +33,8 @@ export abstract class Config {
     /** Gets a token, and signs the provider's webhooks. */
     secret: string;
   };
+  /** Encrypts buyer details and shop tokens. */
+  abstract readonly encryption: { key: string; version: number };
 }
 
 /** Throws one error naming every variable that is missing or invalid, never its value. */
@@ -54,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       accountId: result.data.PROVIDER_ACCOUNT_ID,
       secret: result.data.PROVIDER_SECRET,
     },
+    encryption: { key: result.data.ENCRYPTION_KEY, version: result.data.ENCRYPTION_KEY_VERSION },
   };
 }

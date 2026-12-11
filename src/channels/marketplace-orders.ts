@@ -1,0 +1,132 @@
+import { createHash } from 'node:crypto';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import type { Shop } from '../generated/prisma/client.js';
+import { OrderIntake } from '../orders/order-intake.js';
+import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
+import { Clock } from '../shared/clock.js';
+import { Database } from '../shared/database.js';
+import { processDueEvents } from '../shared/inbound-events.js';
+import { Marketplaces } from './marketplace.js';
+
+const POLL_EVERY_MS = 10 * 60_000;
+const OVERLAP_MS = 10 * 60_000;
+
+/**
+ * Shopee and Lazada orders. A push only says that an order changed, and pushes can be lost, so
+ * every 10 minutes we also ask each shop which orders changed. Either way the order is read afresh.
+ */
+@Injectable()
+export class MarketplaceOrders {
+  constructor(
+    private readonly database: Database,
+    private readonly clock: Clock,
+    private readonly marketplaces: Marketplaces,
+    private readonly intake: OrderIntake,
+  ) {}
+
+  /**
+   * Stores "this order changed", for MarketplaceEventsJob: a push, or an order a poll could not
+   * read. Throws when it cannot, so that the platform sends its push again.
+   */
+  async recordPush(shop: Shop, externalOrderId: string, rawBody: string): Promise<void> {
+    if (shop.channel === 'WEBSITE') throw new Error('The website does not push');
+    const now = this.clock.now();
+    await this.database.inboundEvent.createMany({
+      data: [
+        {
+          source: shop.channel,
+          dedupKey: createHash('sha256').update(rawBody).digest('hex'),
+          payload: { shopId: shop.id, externalOrderId },
+          receivedAt: now,
+          nextRunAt: now,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
+  /** Reads the order as it is now, and saves it. */
+  async sync(shop: Shop, externalOrderId: string): Promise<void> {
+    const order = await this.marketplaces.adapterFor(shop.channel).fetchOrder(shop, externalOrderId);
+    if (!order) throw new Error(`Shop ${shop.code} has no order ${externalOrderId}`);
+    const { order: saved, changedAfterPayment } = await this.intake.receive(shop, order);
+    if (changedAfterPayment) {
+      await this.intake.flagForReview(saved.id, 'Items or quantities changed after payment: nothing was bought or refunded for the change');
+    }
+  }
+
+  /**
+   * Asks the shop for orders changed since 10 minutes before its last successful poll, so that
+   * a stopped server catches up by itself. Polls a shop at most every 10 minutes. An order it
+   * cannot read now is stored to be tried again, like a push, and the others go on.
+   */
+  async poll(shop: Shop): Promise<void> {
+    const now = this.clock.now();
+    if (shop.lastPolledAt && now.getTime() - shop.lastPolledAt.getTime() < POLL_EVERY_MS) return;
+    const from = new Date((shop.lastPolledAt ?? now).getTime() - OVERLAP_MS);
+    const changed = await this.marketplaces.adapterFor(shop.channel).listUpdatedOrders(shop, from, now);
+    for (const externalOrderId of changed) {
+      try {
+        await this.sync(shop, externalOrderId);
+      } catch {
+        await this.recordPush(shop, externalOrderId, `poll ${shop.id} ${externalOrderId} ${now.toISOString()}`);
+      }
+    }
+    await this.database.shop.update({ where: { id: shop.id }, data: { lastPolledAt: now } });
+  }
+}
+
+@Injectable()
+export class MarketplacePollJob implements BackgroundJob, OnModuleInit {
+  readonly name = 'marketplace poll';
+  private readonly logger = new Logger(MarketplacePollJob.name);
+
+  constructor(
+    private readonly database: Database,
+    private readonly orders: MarketplaceOrders,
+    private readonly loop: BackgroundLoop,
+  ) {}
+
+  onModuleInit(): void {
+    this.loop.add(this);
+  }
+
+  async runOnce(): Promise<void> {
+    const shops = await this.database.shop.findMany({ where: { channel: { in: ['SHOPEE', 'LAZADA'] } } });
+    for (const shop of shops) {
+      try {
+        await this.orders.poll(shop);
+      } catch (error) {
+        // Its window stays where it was, so the next poll covers this one too. Only the error's
+        // name: a platform's error can carry a token or a buyer's details.
+        this.logger.error(`Polling shop ${shop.code} failed (${error instanceof Error ? error.name : 'unknown'})`);
+      }
+    }
+  }
+}
+
+/** Acts on stored pushes. */
+@Injectable()
+export class MarketplaceEventsJob implements BackgroundJob, OnModuleInit {
+  readonly name = 'marketplace events';
+  private readonly logger = new Logger(MarketplaceEventsJob.name);
+
+  constructor(
+    private readonly database: Database,
+    private readonly clock: Clock,
+    private readonly orders: MarketplaceOrders,
+    private readonly loop: BackgroundLoop,
+  ) {}
+
+  onModuleInit(): void {
+    this.loop.add(this);
+  }
+
+  runOnce(): Promise<void> {
+    return processDueEvents(this.database, this.clock, this.logger, ['SHOPEE', 'LAZADA'], async (event) => {
+      const { shopId, externalOrderId } = event.payload as { shopId: string; externalOrderId: string };
+      const shop = await this.database.shop.findUniqueOrThrow({ where: { id: shopId } });
+      await this.orders.sync(shop, externalOrderId);
+    });
+  }
+}

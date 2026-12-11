@@ -10,6 +10,7 @@ import { requireTestDatabase } from './test-database.js';
 
 export const testPricing = { markup: new Decimal('1.5'), usdToMyr: new Decimal('4.00') };
 export const testWebsiteKey = 'test-website-key-of-32-characters';
+export const testEncryption = { key: Buffer.alloc(32, 9).toString('base64'), version: 1 };
 
 /** Time stands still until a test moves it. */
 export class TestClock extends Clock {
@@ -41,6 +42,7 @@ export async function startApp({
         websiteApiKey: testWebsiteKey,
         pricing: testPricing,
         provider: { baseUrl: 'http://127.0.0.1:1/openapi', accountId: 'TEST', secret: providerSecret },
+        encryption: testEncryption,
       }),],
   })
     .overrideProvider(Clock)

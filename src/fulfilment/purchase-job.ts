@@ -76,10 +76,18 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
       });
       if (taken.count === 0) return null;
 
-      const card = await tx.esimUnit.updateMany({
-        where: { id: attempt.esimUnitId, status: { in: ['QUEUED', 'PURCHASING'] } },
-        data: { status: 'PURCHASING' },
+      // A cancelled order buys nothing more. A purchase already sent is still followed with its
+      // key: it may have bought an eSIM, whose cost must be recorded.
+      const cancelled = await tx.order.count({
+        where: { cancelledAt: { not: null }, items: { some: { units: { some: { id: attempt.esimUnitId } } } } },
       });
+      const card =
+        cancelled > 0 && attempt.tries === 0
+          ? { count: 0 }
+          : await tx.esimUnit.updateMany({
+              where: { id: attempt.esimUnitId, status: { in: ['QUEUED', 'PURCHASING'] } },
+              data: { status: 'PURCHASING' },
+            });
       if (card.count === 0) {
         await tx.providerOrder.update({ where: { id }, data: { nextRunAt: null } });
         return null;
