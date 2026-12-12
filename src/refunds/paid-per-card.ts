@@ -1,6 +1,7 @@
-import type { Decimal } from '../shared/money.js';
-import { splitMoney } from '../shared/money.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { Decimal, splitMoney } from '../shared/money.js';
 import { byItemId } from '../orders/card-labels.js';
+import { active } from './card-refund.js';
 
 /** What the buyer paid for each card: the order's total, shared out by the cards' prices. */
 export function paidPerCard(order: {
@@ -13,4 +14,23 @@ export function paidPerCard(order: {
   const prices = cards.map((card) => card.price);
   const paid = order.buyerPaidMyr ? splitMoney(order.buyerPaidMyr, prices) : prices;
   return new Map(cards.map((card, index) => [card.id, paid[index]!]));
+}
+
+/** What keptFromBuyer reads of an order. */
+export const keptData = {
+  items: { include: { units: true } },
+  refundCases: { where: { status: 'APPROVED' }, include: { items: { where: active } } },
+} satisfies Prisma.OrderInclude;
+
+/** What the buyer paid and did not get back, by the refunds approved so far. */
+export function keptFromBuyer(
+  order: Parameters<typeof paidPerCard>[0] & { refundCases: { buyerRefundMyr: Decimal | null; items: { esimUnitId: string }[] }[] },
+): Decimal {
+  const perCard = paidPerCard(order);
+  const sum = (amounts: Decimal[]) => amounts.reduce((a, b) => a.plus(b), new Decimal(0));
+  // A platform may not say how much: then it is what was paid for the cards.
+  const back = order.refundCases.map(
+    (refund) => refund.buyerRefundMyr ?? sum(refund.items.map((item) => perCard.get(item.esimUnitId)!)),
+  );
+  return sum([...perCard.values()]).minus(sum(back));
 }

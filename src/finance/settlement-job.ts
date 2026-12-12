@@ -4,6 +4,9 @@ import { lockOrder } from '../orders/lock-order.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
+import { Decimal } from '../shared/money.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { keptData, keptFromBuyer } from '../refunds/paid-per-card.js';
 import type { ChannelSettlement } from './channel-settlement.js';
 
 const MINUTE = 60_000;
@@ -86,7 +89,7 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
 
   /**
    * A corrected amount updates its own row, and one the platform no longer reports becomes 0.
-   * For 30 days after a refund, figures still the same as before it are not taken for final.
+   * For 30 days after a refund, figures that may not count it yet are not taken for final.
    */
   private async save(orderId: string, { entries, complete }: ChannelSettlement): Promise<void> {
     await this.database.$transaction(async (tx) => {
@@ -111,12 +114,29 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
         });
       }
       const { settledAt } = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
-      const uncorrected = !settledAt && before !== '' && before === (await saved());
-      if (complete && uncorrected && (await tx.refundCase.count({ where: { orderId, ...this.lately() } })) > 0) return;
+      if (complete && !settledAt && (await this.refundNotCountedYet(tx, orderId, entries, before, await saved()))) return;
       await tx.order.update({
         where: { id: orderId },
         data: { settledAt: complete ? (settledAt ?? this.clock.now()) : null },
       });
     });
+  }
+
+  /**
+   * After a refund approved lately, figures the same as the last ones read, or that come to more
+   * than the buyer kept, may be from before the platform counted it.
+   */
+  private async refundNotCountedYet(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    entries: ChannelSettlement['entries'],
+    before: string,
+    after: string,
+  ): Promise<boolean> {
+    if ((await tx.refundCase.count({ where: { orderId, ...this.lately() } })) === 0) return false;
+    if (before !== '' && before === after) return true;
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: keptData });
+    const net = entries.reduce((sum, { amountMyr }) => sum.plus(amountMyr), new Decimal(0));
+    return net.gt(keptFromBuyer(order));
   }
 }

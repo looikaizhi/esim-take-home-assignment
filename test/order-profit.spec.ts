@@ -317,6 +317,82 @@ describe('while a card is still to be bought', () => {
   });
 });
 
+describe('a refund before the first settlement', () => {
+  // A full refund: RM 60 back, so the escrow is 0.00 once the platform has caught up, and the
+  // profit is 0.00 less USD 10 x 4.00 = -40.00. Estimated meanwhile: (60 - 60) x 0.82 - 40 = -40.00.
+  // Before the refund the escrow is RM 60 less the RM 6 fee = 54.00, which would show +14.00.
+  const caughtUp = () => sorted([cost, channel('Escrow', '0.00')]);
+  const ledger = async (app: App) => sorted((await profit(app))!.entries.map(row));
+
+  it("stays estimated while the first figures read may not include it, until they change", async () => {
+    const app = await start();
+    await delivered(app, 'SHOPEE', 1);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '54.00']]); // the platform has not caught up
+
+    await app.settlements();
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']);
+    await nextDay(app); // still not
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']);
+    expect(await ledger(app)).toEqual(sorted([cost, channel('Escrow', '54.00')]));
+
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '0.00']]);
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+    expect(await ledger(app)).toEqual(caughtUp());
+  });
+
+  it('stays estimated when a reading started before the refund is saved after it', async () => {
+    const app = await start();
+    await delivered(app, 'SHOPEE', 1);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '54.00']]);
+    const chat = app.marketplace('SHOPEE');
+    const fetch = chat.fetchSettlement.bind(chat);
+    const read = signal();
+    const answer = signal();
+    vi.spyOn(chat, 'fetchSettlement').mockImplementationOnce(async (shop, orderId) => {
+      const settlement = await fetch(shop, orderId);
+      read.release();
+      await answer.reached;
+      return settlement;
+    });
+
+    const reading = app.settlements();
+    await read.reached;
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+    answer.release();
+    await reading;
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']);
+    expect(await ledger(app)).toEqual(sorted([cost, channel('Escrow', '54.00')]));
+
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '0.00']]);
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+    expect(await ledger(app)).toEqual(caughtUp());
+  });
+
+  it('stays estimated when figures read in part before it are complete after it, but do not count it yet', async () => {
+    // Lazada: the item price first, then its commission, then the refund and the commission back.
+    const app = await start();
+    await delivered(app, 'LAZADA', 1);
+    await settles(app, 'LAZADA', [['item', 'Item price', '60.00']], false);
+    await app.settlements();
+    await reports(app, 'LAZADA', marketplaceOrder('LAZADA', 1), [refunded(1, '60.00')]);
+    await settles(app, 'LAZADA', [['item', 'Item price', '60.00'], ['fee', 'Commission', '-6.00']]); // 54.00
+
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']); // (60 - 60) x 0.92 - 40
+
+    const all: [string, string, string][] = [
+      ['item', 'Item price', '60.00'], ['fee', 'Commission', '-6.00'], ['refund', 'Refund', '-60.00'], ['fee-back', 'Commission back', '6.00'],
+    ];
+    await settles(app, 'LAZADA', all); // 0.00
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+    expect(await ledger(app)).toEqual(sorted([cost, ...all.map(([, label, amount]) => channel(label, amount))]));
+  });
+});
+
 describe('a refund after settlement', () => {
   it('keeps the corrected escrow when an older settlement response arrives last', async () => {
     const a = await start();

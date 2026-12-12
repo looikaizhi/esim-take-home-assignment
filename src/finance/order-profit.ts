@@ -1,7 +1,7 @@
 import type { Channel, EntrySource, Prisma } from '../generated/prisma/client.js';
 import { esimCost } from '../fulfilment/attempts.js';
 import { active } from '../refunds/card-refund.js';
-import { paidPerCard } from '../refunds/paid-per-card.js';
+import { keptData, keptFromBuyer } from '../refunds/paid-per-card.js';
 import { awaitedProviderRefunds, type AwaitedProviderRefund } from '../refunds/provider-refunds.js';
 import { Decimal, roundMoney } from '../shared/money.js';
 
@@ -18,7 +18,7 @@ export const profitData = {
       },
     },
   },
-  refundCases: { where: { status: 'APPROVED' }, include: { items: { where: active } } },
+  refundCases: keptData.refundCases,
   financeEntries: { orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] },
 } satisfies Prisma.OrderInclude;
 
@@ -90,11 +90,5 @@ export function profitOf(order: OrderWithMoney, feeRates: Record<Channel, Decima
 
 /** What the platform will have paid us in the end: what the buyer paid and did not get back, less its fee. */
 function expectedIncome(order: OrderWithMoney, feeRate: Decimal): Decimal {
-  const perCard = paidPerCard(order);
-  const sum = (amounts: Decimal[]) => amounts.reduce((a, b) => a.plus(b), new Decimal(0));
-  // A platform may not say how much: then it is what was paid for the cards.
-  const back = order.refundCases.map(
-    (refund) => refund.buyerRefundMyr ?? sum(refund.items.map((item) => perCard.get(item.esimUnitId)!)),
-  );
-  return roundMoney(sum([...perCard.values()]).minus(sum(back)).times(new Decimal(1).minus(feeRate)));
+  return roundMoney(keptFromBuyer(order).times(new Decimal(1).minus(feeRate)));
 }

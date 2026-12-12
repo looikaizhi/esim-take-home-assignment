@@ -188,7 +188,7 @@ npm run demo
 
 | Money | Where it comes from |
 |---|---|
-| Shopee, Lazada | What the platform says it paid us, after its fees and refunds. Read once a day until it has reported all of it, and for 30 days after a refund, since a platform then corrects its figures. |
+| Shopee, Lazada | What the platform says it paid us, after its fees and refunds. Read once a day until it has reported all of it, and for 30 days after a refund, since a platform then corrects its figures. Figures that may not count the refund yet, the same as the last ones read or more than the buyer kept, do not settle the order. |
 | Website | What the buyer paid, less the gateway's fee and the Buyer Refunds. |
 | Every eSIM bought | Its cost, recorded the moment it arrives, whatever happens to the card. |
 | Provider Refund | What an admin records. |
@@ -391,7 +391,7 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 - Replace a faulty eSIM, warn before the provider balance runs out (`account/balance`), and keep the encryption key in a KMS.
 - Several admin accounts with their own roles, and a record of who did what.
 - Run several processes. Five things assume one, and each would need a database lock or check first: two processes could send the same card in the chat, save an older settlement figure over a newer one, send a listing's prices out of order, both mark an order shipped, and each count failed admin logins on its own.
-- Close the races left in one process. A settlement read that a refund overtakes, on an order with no figures yet, marks it settled with the figures before the refund until the next daily read. A price update that timed out, if the platform applies it after a later one succeeded, goes unnoticed, as prices are not read back. Approving a price checks it before the listing's turn, so a cost change made while waiting can be published as approved.
+- Close the gaps left in one process. A first settlement reading from before a refund no larger than the platform's fee still settles the order, off by at most that refund unless the figures change within 30 days. A price update that timed out, if the platform applies it after a later one succeeded, goes unnoticed, as prices are not read back. Approving a price checks it before the listing's turn, so a cost change made while waiting can be published as approved.
 
 ## Where things are
 
