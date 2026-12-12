@@ -1,0 +1,1915 @@
+.shopping {
+  --accent: #08766d;
+  --accent-ink: #086d64;
+  --tint: #eaf8f6;
+  --rad: 13px;
+  background: white;
+  min-height: calc(100vh - 46px);
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  &.shopee {
+    --accent: #ee4d2d;
+    --accent-ink: #c83616;
+    --tint: #fff4f0;
+    --rad: 4px;
+    background: #f6f6f6;
+    --ink: #282727;
+    --mute: #686460;
+    --line: #e6e5e3;
+  }
+  &.lazada {
+    --accent: #f57224;
+    --accent-ink: #c04d0b;
+    --tint: #fff7f0;
+    --rad: 6px;
+    background: #f3f4f8;
+    --ink: #181842;
+    --mute: #616376;
+    --line: #e2e3ea;
+  }
+  & main,
+  .shopwrap {
+    width: 91%;
+    max-width: 1192px;
+    margin-inline: auto;
+  }
+  & main {
+    margin-block: 0;
+    padding-top: 22px;
+    padding-bottom: 70px;
+  }
+  &.web main {
+    padding-top: 28px;
+  }
+  & header {
+    border-color: var(--line);
+  }
+  & .link {
+    color: var(--accent-ink);
+  }
+  & .primary {
+    background: var(--accent-ink);
+    border-color: var(--accent-ink);
+  }
+  .head-inner,
+  .head-right,
+  .web-brand,
+  .sh-brand,
+  .lz-brand,
+  .my-nav,
+  .shop-switch,
+  .switch-row,
+  .avatar,
+  .basket,
+  .msearch,
+  .trip-search,
+  .promises,
+  .promises > div,
+  .seller-top,
+  .store-profile,
+  .follow,
+  .saved-btn,
+  .category-row,
+  .place,
+  .places,
+  .pst-top,
+  .price,
+  .heart,
+  .crumbs,
+  .buybar,
+  .amount,
+  .p-heading,
+  .thumbnails,
+  .m-seller,
+  .sp-info,
+  .delivery-row,
+  .shop-label,
+  .cart-line {
+    display: flex;
+    align-items: center;
+  }
+  .head-inner {
+    min-height: 80px;
+    gap: 38px;
+  }
+  &.web .head-inner {
+    min-height: 75px;
+  }
+  .web-brand {
+    font-size: 23px;
+    font-weight: 740;
+    letter-spacing: -1.1px;
+    gap: 7px;
+  }
+  .web-brand svg {
+    width: 31px;
+  }
+  .web-brand span {
+    color: var(--accent);
+    margin-left: -3px;
+    font-weight: 550;
+  }
+  .web-nav,
+  .my-nav {
+    font-size: 14px;
+    gap: 7px;
+  }
+  .web-nav.on,
+  .web-nav:hover,
+  .my-nav:hover {
+    color: var(--accent-ink);
+  }
+  .head-right {
+    margin-left: auto;
+    gap: 24px;
+    white-space: nowrap;
+  }
+  .basket {
+    position: relative;
+    padding: 6px;
+  }
+  .cart-num {
+    position: absolute;
+    top: -3px;
+    right: -6px;
+    border-radius: 20px;
+    min-width: 19px;
+    line-height: 17px;
+    font-size: 11px;
+    text-align: center;
+    color: white;
+    background: var(--accent);
+    border: 1px solid white;
+    padding: 0 4px;
+  }
+  .vline {
+    height: 26px;
+    border-right: 1px solid var(--line);
+  }
+  .shop-switch {
+    border: 1px solid var(--line);
+    font-weight: 610;
+    gap: 9px;
+    background: white;
+    padding: 10px 14px;
+    color: var(--ink);
+    border-radius: 8px;
+  }
+  .shop-switch:hover {
+    background: var(--tint);
+    border-color: var(--accent);
+  }
+  &.shopee .retail-head {
+    background: linear-gradient(175deg, #ee4826, #ff6437);
+    color: white;
+  }
+  .sh-brand {
+    font-size: 27px;
+    font-weight: 490;
+    gap: 6px;
+    letter-spacing: -1px;
+  }
+  &.shopee .vline {
+    border-color: #ffffff7a;
+  }
+  &.shopee .my-nav:hover {
+    color: white;
+    text-decoration: underline;
+  }
+  &.shopee .shop-switch {
+    border: 0;
+    color: var(--accent-ink);
+    border-radius: 4px;
+  }
+  &.shopee .cart-num {
+    color: var(--accent);
+    background: white;
+  }
+  .lz-brand {
+    font-size: 28px;
+    color: #120b61;
+    letter-spacing: -1.6px;
+    font-weight: 760;
+    gap: 6px;
+  }
+  &.lazada .head-inner {
+    min-height: 86px;
+  }
+  .msearch {
+    flex: 1;
+    min-width: 0;
+    background: white;
+    padding: 3px;
+    border-radius: 4px;
+    box-shadow: 0 2px 5px #69290822;
+  }
+  .msearch input,
+  .trip-search input {
+    flex: 1;
+    background: none;
+    border: 0;
+    padding: 0 13px;
+    min-width: 0;
+    width: 100%;
+    height: 37px;
+    outline: 0;
+    color: #212937;
+    font-size: 14px;
+  }
+  .msearch button,
+  .trip-search button {
+    display: grid;
+    place-items: center;
+    width: 58px;
+    height: 35px;
+    background: var(--accent);
+    color: white;
+    border-radius: 3px;
+  }
+  &.lazada .msearch {
+    background: #f2f2f5;
+    padding: 0;
+    box-shadow: none;
+  }
+  &.lazada .msearch button {
+    height: 44px;
+    width: 48px;
+  }
+  .msearch:focus-within,
+  .trip-search:focus-within {
+    outline: 3px solid #74bce2;
+  }
+  .switchList {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .switch-row {
+    gap: 14px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .switch-row b {
+    font-size: 15px;
+  }
+  .switch-row.chosen,
+  .switch-row:hover {
+    border-color: var(--accent);
+    background: var(--tint);
+  }
+  .avatar {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: #176d72;
+    color: white;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .avatar.SP1 {
+    background: #154d68;
+  }
+  .avatar.SP2 {
+    background: #924367;
+  }
+  .avatar.LZ1 {
+    background: #372ea2;
+  }
+  .voyage,
+  .seller-top,
+  .poster,
+  .travel-pic,
+  .web-cover {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .voyage {
+    display: flex;
+    align-items: center;
+    min-height: clamp(295px, 24vw, 355px);
+    border-radius: 22px;
+    background: #00585c;
+  }
+  .voyage img,
+  .seller-top > img,
+  .poster > img,
+  .web-cover > img,
+  .travel-pic > img {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    width: 100%;
+    object-fit: cover;
+    z-index: -2;
+    transition: transform 0.32s;
+  }
+  .voyage img {
+    object-position: 50% 57%;
+  }
+  .voyage:before,
+  .seller-top.LZ1:before,
+  .poster:before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(90deg, #032f36eb, #03363cb5 32%, #02424911 77%);
+  }
+  .hero-copy {
+    padding: 40px 5%;
+    color: white;
+    width: 100%;
+  }
+  .hero-copy h1 {
+    font-size: clamp(39px, 4vw, 58px);
+    letter-spacing: -0.056em;
+  }
+  .hero-copy p {
+    font-size: 17px;
+    margin: 8px 0 26px;
+    color: #f2fffe;
+  }
+  .trip-search {
+    background: white;
+    padding: 7px 7px 7px 20px;
+    border-radius: 30px;
+    max-width: 427px;
+    color: var(--mute);
+  }
+  .trip-search input {
+    font-size: 16px;
+  }
+  .trip-search button {
+    border-radius: 50%;
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+  }
+  .promises {
+    justify-content: center;
+    gap: 40px;
+    padding: 24px 0;
+    color: var(--text);
+    font-weight: 550;
+  }
+  .promises > div {
+    gap: 10px;
+  }
+  .promises svg {
+    color: var(--accent);
+  }
+  .promises > div + div {
+    padding-left: 40px;
+    border-left: 1px solid var(--line);
+  }
+  .product-head {
+    margin: 21px 0 14px;
+  }
+  .product-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  &.web .product-head {
+    margin: 15px 0 20px;
+  }
+  &.web .product-head h2 {
+    font-size: 26px;
+  }
+  &.web .product-head .count {
+    display: none;
+  }
+  .web-grid,
+  .retail-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .travel-card {
+    display: block;
+    border-radius: 15px;
+    overflow: hidden;
+    border: 1px solid #e1e7ea;
+    background: white;
+    box-shadow: 0 3px 6px #1c414206;
+  }
+  .travel-pic {
+    aspect-ratio: 1.34;
+  }
+  .travel-pic > span,
+  .web-cover > .flag {
+    position: absolute;
+    top: 13px;
+    left: 13px;
+    padding: 5px;
+    border-radius: 7px;
+    background: white;
+    box-shadow: 0 2px 6px #0a1f3140;
+  }
+  .trip-body {
+    padding: 15px 16px 18px;
+  }
+  .trip-body b {
+    display: block;
+    font-size: 18px;
+    letter-spacing: -0.03em;
+    margin-bottom: 4px;
+  }
+  .trip-body .spread {
+    color: var(--mute);
+  }
+  .trip-body strong,
+  .trip-body svg {
+    color: var(--accent);
+  }
+  .travel-card:hover {
+    border-color: var(--accent);
+  }
+  .travel-card:hover img,
+  .link-product:hover .poster > img {
+    transform: scale(1.045);
+  }
+
+  .seller-top {
+    background: white;
+    gap: 44px;
+    padding: 26px 32px;
+    border-radius: var(--rad) var(--rad) 0 0;
+  }
+  .store-profile {
+    gap: 15px;
+  }
+  .store-profile .avatar {
+    width: 66px;
+    height: 66px;
+  }
+  .store-profile .avatar svg {
+    width: 32px;
+    height: 32px;
+  }
+  .store-profile h1 {
+    font-size: 23px;
+    margin-bottom: 4px;
+  }
+  .store-profile .grow span,
+  .selling span {
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .follow,
+  .saved-btn,
+  .visit {
+    font-size: 13px;
+    font-weight: 580;
+    gap: 6px;
+    padding: 7px 14px;
+    color: var(--accent-ink);
+    border: 1px solid currentColor;
+    border-radius: var(--rad);
+  }
+  .follow {
+    margin-left: 10px;
+  }
+  .follow:hover,
+  .visit:hover,
+  .saved-btn:hover {
+    background: var(--tint);
+  }
+  .selling {
+    padding-left: 40px;
+    border-left: 1px solid var(--line);
+    display: grid;
+    gap: 4px;
+  }
+  .selling b {
+    font-size: 16px;
+  }
+  .saved-btn {
+    margin-left: auto;
+    border-color: transparent;
+    color: var(--text);
+  }
+  .seller-top.LZ1 {
+    background: #201266;
+    color: white;
+    padding-block: 32px;
+    gap: 65px;
+  }
+  .seller-top.LZ1 > img {
+    object-position: 50% 55%;
+  }
+  .seller-top.LZ1:before {
+    background: linear-gradient(90deg, #140952 0%, #20176af5 39%, #142364bb 60%, #22265b08 95%);
+  }
+  .LZ1 .avatar {
+    border: 1px solid #ffffff99;
+  }
+  .LZ1 .follow {
+    color: white;
+    background: #ffffff12;
+  }
+  .LZ1 .follow:hover {
+    background: #ffffff33;
+  }
+  .LZ1 .selling {
+    border: 0;
+    padding: 0;
+  }
+  .LZ1 .selling b {
+    font-size: 28px;
+    letter-spacing: -0.04em;
+  }
+  .LZ1 .selling span,
+  .LZ1 .grow span {
+    color: #f2f2ff;
+  }
+  .category-row {
+    background: white;
+    border-top: 1px solid #0000000f;
+    padding-inline: 18px;
+    gap: 8px;
+  }
+  .category {
+    padding: 15px 26px 13px;
+    border-bottom: 3px solid transparent;
+    font-size: 14px;
+  }
+  .category.active,
+  .category:hover {
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+  &.lazada .category.active {
+    color: #211468;
+    border-color: #211468;
+  }
+  &.shopee .shelf {
+    display: grid;
+    grid-template-columns: 192px minmax(0, 1fr);
+    gap: 30px;
+  }
+  .mfilter h3 {
+    padding: 26px 0 16px;
+    font-size: 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .mfilter h4 {
+    margin: 21px 0 6px;
+  }
+  .mfilter .place {
+    padding: 8px 0;
+    gap: 9px;
+    font-weight: 460;
+  }
+  .mfilter i {
+    width: 15px;
+    height: 15px;
+    border: 1px solid #bfbdba;
+    border-radius: 50%;
+    background: white;
+  }
+  .mfilter .checked i {
+    border: 4px solid var(--accent);
+  }
+  .mfilter .place.checked,
+  .place:hover,
+  .clear-all {
+    color: var(--accent-ink);
+  }
+  .clear-all {
+    display: block;
+    font-size: 13px;
+    width: 100%;
+    padding: 10px 0;
+    margin-top: 15px;
+    border-top: 1px solid var(--line);
+  }
+  .mobile-filter {
+    display: none;
+  }
+  .places {
+    gap: 11px;
+    margin-top: 22px;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .places .place {
+    gap: 7px;
+    padding: 9px 16px;
+    background: white;
+    border-radius: 30px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    height: 40px;
+  }
+  .places .flag:not(.double) img {
+    width: 21px;
+    height: 16px;
+  }
+  .places .flag {
+    min-width: 21px;
+  }
+  .places .checked {
+    border-color: #322691;
+    color: #282288;
+    background: #eeedff;
+  }
+  &.shopee .product-head {
+    background: #ededeec7;
+    padding: 9px 14px 9px 18px;
+    border-radius: 3px;
+  }
+  &.shopee .product-head h2 {
+    font-size: 17px;
+  }
+  &.shopee .product-head select {
+    border-radius: 3px;
+    border-color: #e7e7e7;
+  }
+  &.shopee .count {
+    background: white;
+  }
+  .retail-grid {
+    gap: 14px;
+  }
+  &.shopee .retail-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .retail-card {
+    position: relative;
+    overflow: hidden;
+    background: white;
+    border-radius: var(--rad);
+    box-shadow: 0 1px 4px #201b3114;
+    transition:
+      box-shadow 0.18s,
+      transform 0.18s;
+  }
+  .retail-card:hover {
+    box-shadow: 0 4px 14px #201b3126;
+    transform: translateY(-2px);
+  }
+  &.shopee .retail-card:hover {
+    outline: 1px solid var(--accent);
+  }
+  .link-product {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    height: 100%;
+    font-weight: 440;
+  }
+  .poster {
+    aspect-ratio: 1.12;
+    display: flex;
+    align-items: end;
+    container-type: inline-size;
+    background: #134559;
+    color: white;
+  }
+  .poster:before {
+    background: linear-gradient(0deg, #041d2ce8, #021e3155 40%, transparent 70%);
+  }
+  &.lazada .poster:before {
+    background: linear-gradient(0deg, #120945eb, #110b4055 41%, transparent 76%);
+  }
+  .pst-top {
+    position: absolute;
+    top: 7%;
+    left: 6%;
+    background: white;
+    color: #212638;
+    padding: 4px 8px 4px 5px;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 730;
+    border-radius: 4px;
+  }
+  .pst-top .flag:not(.double) img {
+    width: 22px;
+    height: 16px;
+    border-radius: 2px;
+  }
+  .pst-top .flag {
+    min-width: 23px;
+  }
+  .pst-top .flag.double {
+    height: 23px;
+  }
+  .pst-caption {
+    display: grid;
+    padding: 7%;
+    gap: 5px;
+    line-height: 1.1;
+    text-shadow: 0 1px 4px #0002;
+  }
+  .pst-caption b {
+    font-size: clamp(20px, 11.5cqw, 50px);
+    letter-spacing: -0.05em;
+    font-weight: 750;
+  }
+  .pst-caption span {
+    font-size: clamp(11px, 5.6cqw, 19px);
+    font-weight: 520;
+  }
+  .retail-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    padding: 12px 13px 14px;
+  }
+  .card-title {
+    flex: 1;
+    line-height: 1.45;
+    min-height: 2.9em;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .price {
+    gap: 2px;
+    color: var(--accent-ink);
+    margin-top: 9px;
+    font-size: 21px;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+    font-weight: 605;
+    align-items: baseline;
+  }
+  &.lazada .price {
+    color: #df5707;
+  }
+  .price small {
+    color: inherit;
+    letter-spacing: 0;
+  }
+  .price small:first-child {
+    margin-right: 4px;
+    color: var(--mute);
+    font-size: 11px;
+    font-weight: 450;
+  }
+  .stock-info {
+    display: block;
+    color: var(--mute);
+    font-size: 12px;
+    margin-top: 4px;
+  }
+  .heart {
+    padding: 8px;
+    color: #747474;
+  }
+  .heart.liked,
+  .heart:hover {
+    color: #e2384c;
+  }
+  .heart.liked svg {
+    fill: currentColor;
+  }
+  .retail-card .heart {
+    position: absolute;
+    bottom: 9px;
+    right: 5px;
+  }
+  .crumbs {
+    gap: 9px;
+    color: var(--mute);
+    margin: 4px 0 19px;
+    font-size: 13px;
+    flex-wrap: wrap;
+  }
+  .crumbs button {
+    font-size: 13px;
+  }
+  .purchase-layout {
+    display: grid;
+    grid-template-columns: 0.87fr 1.25fr;
+    gap: 36px;
+    background: white;
+    padding: 25px;
+    border-radius: var(--rad);
+  }
+  &.web .purchase-layout {
+    padding: 0;
+    gap: 5.5%;
+    grid-template-columns: 1fr 1.07fr;
+  }
+  &.lazada .purchase-layout {
+    grid-template-columns: 1fr 1.33fr 0.78fr;
+    padding: 20px;
+    gap: 24px;
+  }
+  .web-cover {
+    aspect-ratio: 1.35;
+    border-radius: 17px;
+  }
+  .web-cover > .flag {
+    padding: 9px;
+  }
+  .d-benefits {
+    display: grid;
+    gap: 20px;
+    margin-top: 25px;
+  }
+  .d-benefits > div {
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+  }
+  .d-benefits svg {
+    color: var(--accent-ink);
+    margin-top: 2px;
+  }
+  .d-benefits p,
+  .p-sub {
+    font-size: 13px;
+    margin-top: 3px;
+  }
+  .gallery .poster,
+  .info-slide {
+    aspect-ratio: 1;
+    border-radius: var(--rad);
+  }
+  .info-slide {
+    background: var(--tint);
+    padding: 7%;
+    display: grid;
+    align-content: center;
+  }
+  .info-slide h2 {
+    margin-bottom: 14px;
+  }
+  .info-slide .d-benefits {
+    margin: 0;
+  }
+  .info-slide p {
+    font-size: 13px;
+  }
+  .thumbnails {
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .thumbnails button {
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    color: var(--mute);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 62px;
+    height: 62px;
+  }
+  .thumbnails .selected {
+    border: 2px solid var(--accent);
+    color: var(--accent);
+  }
+  .thumbnails img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .p-heading {
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .p-heading h1 {
+    font-size: 24px;
+  }
+  &.web .p-heading h1 {
+    font-size: 35px;
+  }
+  .p-price {
+    background: #fafafa;
+    margin: 18px 0 22px;
+    padding: 10px 16px;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .p-price strong,
+  .bill strong {
+    color: var(--accent-ink);
+    font-size: 28px;
+    margin-right: 7px;
+    letter-spacing: -0.035em;
+  }
+  &.web .p-price,
+  &.lazada .p-price {
+    background: none;
+    border-bottom: 1px solid var(--line);
+    padding: 0 0 16px;
+    margin-top: 11px;
+  }
+  .spec {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .spec > b {
+    font-size: 13px;
+    flex: 0 0 82px;
+    color: var(--mute);
+    padding-top: 8px;
+    font-weight: 550;
+  }
+  .spec > div:not(.amount) {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .sku-pick {
+    position: relative;
+    min-height: 35px;
+    padding: 6px 12px;
+    min-width: 40px;
+    border: 1px solid #d8dcdf;
+    font-size: 13px;
+    text-align: center;
+    border-radius: 3px;
+    font-weight: 480;
+  }
+  &.web .sku-pick {
+    border-radius: 7px;
+  }
+  .sku-pick:hover,
+  .sku-pick.picked {
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+  .sku-pick.picked {
+    background: var(--tint);
+    font-weight: 660;
+  }
+  &.shopee .sku-pick.picked:after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    border: 5px solid var(--accent);
+    border-left-color: transparent;
+    border-top-color: transparent;
+  }
+  .amount {
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    width: max-content;
+  }
+  .amount button,
+  .amount span {
+    height: 33px;
+    min-width: 34px;
+    display: grid;
+    place-items: center;
+  }
+  .amount span {
+    border-inline: 1px solid var(--line);
+    width: 44px;
+  }
+  .amount button:hover {
+    background: var(--tint);
+  }
+  .checkout-total {
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .checkout-total b {
+    font-size: 18px;
+    white-space: nowrap;
+  }
+  .buybar {
+    gap: 12px;
+  }
+  .buybar button,
+  .pay-now {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 620;
+    flex: 1;
+    min-height: 48px;
+    border: 1px solid var(--accent);
+    border-radius: var(--rad);
+    background: var(--accent);
+    color: white;
+  }
+  .buybar button:hover,
+  .pay-now:hover,
+  .msearch button:hover,
+  .trip-search button:hover {
+    filter: brightness(0.94);
+  }
+  .buybar .buy-add {
+    background: var(--tint);
+    color: var(--accent-ink);
+  }
+  &.lazada .buybar {
+    flex-direction: row-reverse;
+  }
+  &.lazada .buy-add {
+    background: #f57224;
+    color: white;
+  }
+  &.lazada .buy-direct {
+    background: #ffb916;
+    border-color: #ffb916;
+    color: #512e00;
+  }
+  .detail-meta {
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--mute);
+    margin-top: 16px;
+  }
+  .service {
+    background: #f8f9fb;
+    padding: 18px;
+  }
+  .service .d-benefits {
+    margin: 18px 0;
+  }
+  .m-seller {
+    gap: 11px;
+    flex-wrap: wrap;
+  }
+  .service .m-seller {
+    border-top: 1px solid var(--line);
+    padding-top: 22px;
+  }
+  .visit {
+    text-align: center;
+  }
+  .service .visit {
+    width: 100%;
+  }
+  .sp-info {
+    padding: 22px 26px;
+    gap: 36px;
+    background: white;
+    margin-top: 18px;
+  }
+  .sp-info .m-seller {
+    min-width: 295px;
+  }
+  .sp-info .d-benefits {
+    grid-template-columns: repeat(3, 1fr);
+    margin: 0;
+    border-left: 1px solid var(--line);
+    padding-left: 30px;
+  }
+  .related {
+    margin-top: 32px;
+  }
+  .related h2 {
+    margin-bottom: 16px;
+  }
+
+  .poster {
+    flex-shrink: 0;
+  }
+  .cart-top {
+    margin: 24px 0 20px;
+  }
+  .cart-top .link {
+    margin-bottom: 13px;
+  }
+  .checkout-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 24px;
+    align-items: start;
+  }
+  .order-box,
+  .history-link {
+    padding: 23px;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+  }
+  .order-box h2 {
+    font-size: 19px;
+  }
+  .order-box p {
+    font-size: 13px;
+    margin-top: 5px;
+  }
+  .bill h2 {
+    margin-bottom: 15px;
+  }
+  .bill .spread {
+    margin-top: 15px;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+  }
+  .bill strong {
+    margin: 0;
+    font-size: 22px;
+  }
+  .bill p {
+    text-align: center;
+    margin-top: 14px;
+  }
+  .pay-now {
+    width: 100%;
+    margin-top: 20px;
+  }
+  .cart-contents {
+    padding-block: 16px 4px;
+  }
+  .delivery-row,
+  .shop-label,
+  .cart-line {
+    gap: 15px;
+  }
+  .delivery-row > svg,
+  .shop-label svg {
+    color: var(--accent-ink);
+  }
+  .shop-label {
+    padding: 3px 0 16px;
+  }
+  & input[type='checkbox'] {
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+    margin: 0;
+  }
+  .cart-line {
+    border-top: 1px solid var(--line);
+    padding: 18px 0;
+  }
+  .cart-line img,
+  .history-link img {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 6px;
+  }
+  .cart-line .cart-title {
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .cart-title:hover {
+    color: var(--accent-ink);
+  }
+  .cart-line .sub {
+    margin-top: 4px;
+  }
+  .cart-line > b {
+    min-width: 87px;
+    text-align: right;
+  }
+  .order-history {
+    display: grid;
+    gap: 12px;
+    max-width: 850px;
+    margin: auto;
+  }
+  .history-link .row {
+    gap: 18px;
+  }
+  .history-link:hover {
+    border-color: var(--accent);
+  }
+  .history-link img {
+    width: 58px;
+    height: 58px;
+  }
+  .delivered .unit {
+    padding: 20px 0;
+  }
+  .delivered .msg {
+    margin-top: 18px;
+    padding: 12px 16px;
+    background: var(--tint);
+    color: var(--ink);
+    border-radius: var(--rad);
+  }
+  .order-box.empty {
+    padding: 60px 12px;
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+  }
+  &.shopee .checkout-layout:has(.submit-order) {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  &.shopee .checkout-layout:has(.submit-order) .delivery-row:first-child {
+    border-top: 3px solid;
+    border-width: 3px 0 0;
+    border-image: repeating-linear-gradient(120deg, #598add 0 28px, white 28px 38px, #f47758 38px 66px, white 66px 76px) 3;
+  }
+  &.shopee .bill:has(.submit-order) {
+    background: #fffefa;
+    display: grid;
+    grid-template-columns: minmax(0, 355px);
+    justify-content: end;
+    border-top: 1px dashed #ddd;
+  }
+  &.shopee .bill:has(.submit-order) h2 {
+    display: none;
+  }
+  @media (max-width: 1150px) {
+    .head-inner {
+      gap: 22px;
+    }
+    .head-right {
+      gap: 15px;
+    }
+    & main,
+    .shopwrap {
+      width: 94%;
+    }
+    .web-grid,
+    .retail-grid {
+      gap: 12px;
+    }
+    .trip-body {
+      padding: 12px;
+    }
+    .trip-body b {
+      font-size: 16px;
+    }
+    &.shopee .shelf {
+      grid-template-columns: 158px minmax(0, 1fr);
+      gap: 15px;
+    }
+    &.shopee .retail-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    &.lazada .retail-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    &.lazada .purchase-layout {
+      grid-template-columns: 0.95fr 1.2fr;
+    }
+    &.lazada .service {
+      grid-column: 1/-1;
+    }
+    .service .d-benefits {
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .service .visit {
+      width: auto;
+    }
+    .sp-info {
+      display: grid;
+      gap: 20px;
+    }
+    .sp-info .d-benefits {
+      padding: 20px 0 0;
+      border-top: 1px solid var(--line);
+      border-left: none;
+    }
+    .checkout-layout {
+      grid-template-columns: minmax(0, 1fr) 295px;
+      gap: 15px;
+    }
+    .order-box {
+      padding: 16px;
+    }
+    .cart-line {
+      gap: 10px;
+    }
+    .cart-line img {
+      width: 55px;
+      height: 55px;
+    }
+    .spec {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .spec > b {
+      padding-top: 0;
+    }
+    .spec.quantity {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 18px 0;
+    }
+    .purchase-layout {
+      gap: 20px;
+      padding: 18px;
+    }
+  }
+  @media (max-width: 935px) {
+    .my-nav span,
+    .selling,
+    .web-nav {
+      display: none;
+    }
+    &.shopee .shelf {
+      display: block;
+    }
+    .shelf > .mfilter {
+      display: none;
+    }
+    .mobile-filter {
+      display: flex;
+    }
+    &.shopee .retail-grid,
+    &.lazada .retail-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .web-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .promises {
+      gap: 18px;
+    }
+    .promises > div + div {
+      padding-left: 18px;
+    }
+    .checkout-layout {
+      grid-template-columns: 1fr;
+    }
+    .cart-line img {
+      width: 68px;
+      height: 68px;
+    }
+    .msearch input {
+      font-size: 13px;
+    }
+    .head-inner {
+      gap: 16px;
+    }
+    .seller-top {
+      padding: 20px;
+    }
+    &.web .purchase-layout {
+      gap: 24px;
+    }
+    .gallery .info-slide {
+      padding: 18px;
+    }
+    .info-slide .d-benefits {
+      gap: 12px;
+    }
+    &.shopee .buybar button {
+      font-size: 14px;
+    }
+  }
+  @media (max-width: 765px) {
+    & main {
+      padding-top: 16px;
+    }
+    .head-inner {
+      padding: 13px 0;
+      flex-wrap: wrap;
+      row-gap: 12px;
+    }
+    .msearch {
+      order: 3;
+      flex-basis: 100%;
+    }
+    .msearch button,
+    &.lazada .msearch button {
+      height: 36px;
+    }
+    .msearch input {
+      font-size: 16px;
+    }
+    &.lazada .msearch input {
+      height: 41px;
+    }
+    .promises {
+      font-size: 12px;
+      gap: 14px;
+    }
+    .promises > div + div {
+      padding-left: 14px;
+    }
+    .store-profile .avatar {
+      width: 49px;
+      height: 49px;
+    }
+    .store-profile h1 {
+      font-size: 20px;
+    }
+    .store-profile {
+      gap: 10px;
+    }
+    .saved-btn {
+      padding: 5px;
+    }
+    .category {
+      padding: 13px 16px;
+    }
+    .seller-top {
+      gap: 14px;
+    }
+    .voyage {
+      border-radius: 14px;
+    }
+    .hero-copy h1 {
+      font-size: 42px;
+    }
+    .hero-copy p {
+      max-width: 330px;
+    }
+    .retail-text {
+      padding: 10px;
+    }
+    & .purchase-layout {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .gallery {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .gallery .poster,
+    .gallery .info-slide {
+      width: calc(100% - 72px);
+      aspect-ratio: 1.6;
+    }
+    .gallery .thumbnails {
+      margin: 0;
+      flex-direction: column;
+    }
+    .thumbnails button {
+      width: 52px;
+      height: 52px;
+    }
+    &.web .product-visual {
+      display: contents;
+    }
+    &.web .product-main {
+      order: 1;
+    }
+    &.web .product-visual .d-benefits {
+      order: 2;
+      margin-top: 6px;
+    }
+    .web-cover {
+      aspect-ratio: 2;
+    }
+    &.web .p-heading h1 {
+      font-size: 28px;
+    }
+    .p-heading h1 {
+      font-size: 22px;
+    }
+    .purchase-layout .service .d-benefits,
+    .sp-info .d-benefits {
+      grid-template-columns: 1fr 1fr;
+    }
+    .spec {
+      margin-bottom: 16px;
+    }
+    .crumbs {
+      gap: 5px;
+      margin-bottom: 13px;
+    }
+    .crumbs,
+    .crumbs button {
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 600px) {
+    .head-inner,
+    &.web .head-inner {
+      min-height: 60px;
+      gap: 10px;
+    }
+    .head-right {
+      gap: 12px;
+    }
+    .shop-switch {
+      padding: 8px 9px;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .head-right .vline,
+    .shop-switch > svg:first-child {
+      display: none;
+    }
+    .sh-brand,
+    .lz-brand,
+    .web-brand {
+      font-size: 21px;
+      gap: 4px;
+    }
+    .web-brand svg,
+    .sh-brand svg,
+    .lz-brand svg {
+      width: 26px;
+      height: 30px;
+    }
+    .web-brand span {
+      margin-left: 0;
+    }
+    .my-nav {
+      padding: 5px;
+    }
+    .my-nav svg,
+    .basket svg {
+      width: 19px;
+      height: 19px;
+    }
+    .cart-num {
+      font-size: 10px;
+      min-width: 16px;
+      line-height: 15px;
+    }
+    .basket {
+      padding: 4px;
+    }
+    & main,
+    .shopwrap {
+      width: 93%;
+    }
+    .voyage {
+      min-height: 276px;
+      align-items: end;
+    }
+    .voyage:before {
+      background: linear-gradient(5deg, #002f38dd, #02304099 57%, transparent);
+    }
+    .hero-copy {
+      padding: 30px 6%;
+    }
+    .hero-copy h1 {
+      font-size: 36px;
+    }
+    .hero-copy p {
+      font-size: 15px;
+      margin: 7px 0 18px;
+      max-width: 280px;
+    }
+    .trip-search {
+      padding: 4px 5px 4px 13px;
+    }
+    .trip-search input {
+      padding: 0 9px;
+      font-size: 14px;
+    }
+    .trip-search button {
+      width: 37px;
+      height: 37px;
+    }
+    .promises {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+      font-size: 11px;
+      line-height: 1.25;
+      padding: 20px 0;
+    }
+    .promises > div {
+      flex-direction: column;
+      gap: 6px;
+      text-align: center;
+    }
+    .promises > div + div {
+      padding: 0;
+    }
+    &.web .product-head h2 {
+      font-size: 19px;
+    }
+    .product-head,
+    &.web .product-head {
+      gap: 9px;
+      margin: 10px 0 13px;
+    }
+    & .product-head select {
+      font-size: 12px;
+      padding-block: 8px;
+    }
+    .web-grid,
+    &.lazada .retail-grid,
+    &.shopee .retail-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .travel-pic > span {
+      top: 8px;
+      left: 8px;
+      padding: 3px;
+    }
+    .travel-card {
+      border-radius: 10px;
+    }
+    .trip-body {
+      padding: 11px;
+    }
+    .trip-body b {
+      font-size: 15px;
+    }
+    .trip-body .spread {
+      font-size: 12px;
+      gap: 4px;
+    }
+    .seller-top,
+    .seller-top.LZ1 {
+      padding: 16px 12px;
+      display: block;
+    }
+    .store-profile .avatar {
+      width: 44px;
+      height: 44px;
+    }
+    .store-profile .avatar svg {
+      width: 23px;
+    }
+    .store-profile h1 {
+      font-size: 18px;
+    }
+    .store-profile .grow span {
+      font-size: 12px;
+    }
+    .follow {
+      margin-left: 0;
+      padding: 7px 9px;
+      font-size: 12px;
+    }
+    .seller-top .saved-btn {
+      margin: 9px 0 -6px 49px;
+      padding-block: 0;
+    }
+    .seller-top .saved-btn svg {
+      width: 14px;
+    }
+    .category-row {
+      padding: 0 8px;
+      gap: 3px;
+      justify-content: space-around;
+    }
+    .category,
+    .category-row .saved-btn {
+      padding: 11px 3px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .category-row .saved-btn {
+      gap: 3px;
+      margin: 0;
+    }
+    .places {
+      gap: 8px;
+      margin: 13px 0;
+    }
+    .places .place {
+      padding: 7px 11px;
+      font-size: 12px;
+      height: 35px;
+    }
+    &.shopee .product-head {
+      background: none;
+      padding: 0;
+      margin-top: 16px;
+    }
+    &.shopee .product-head h2,
+    .product-head h2 {
+      font-size: 16px;
+      gap: 5px;
+    }
+    &.shopee .product-head .row {
+      width: 100%;
+      justify-content: space-between;
+    }
+    .mobile-filter {
+      min-height: 35px;
+    }
+    .card-title {
+      font-size: 12.5px;
+    }
+    .pst-top {
+      font-size: 10px;
+      padding: 3px 5px;
+      gap: 3px;
+    }
+    .pst-caption b {
+      font-size: 19px;
+    }
+    .price {
+      font-size: 18px;
+    }
+    .stock-info {
+      font-size: 11px;
+    }
+    .retail-card .heart {
+      bottom: 3px;
+      right: 0;
+    }
+    .retail-card .heart svg {
+      width: 16px;
+    }
+    .poster {
+      aspect-ratio: 1;
+    }
+    & .purchase-layout {
+      padding: 13px;
+    }
+    &.web .purchase-layout {
+      padding: 0;
+    }
+    .gallery {
+      display: block;
+    }
+    .gallery .poster,
+    .gallery .info-slide {
+      aspect-ratio: 1.2;
+      width: 100%;
+    }
+    .gallery .pst-caption b {
+      font-size: 32px;
+    }
+    .gallery .thumbnails {
+      flex-direction: row;
+      margin-top: 10px;
+    }
+    .thumbnails button {
+      width: 43px;
+      height: 43px;
+    }
+    .sp-info {
+      padding: 14px;
+    }
+    .sp-info .m-seller {
+      min-width: 0;
+    }
+    .purchase-layout .service .d-benefits,
+    .sp-info .d-benefits {
+      grid-template-columns: 1fr;
+    }
+    .buybar {
+      gap: 8px;
+    }
+    .buybar button {
+      font-size: 13px;
+    }
+    &.web .buybar .buy-direct {
+      flex: 1.3;
+    }
+    .sku-pick {
+      padding: 7px 10px;
+    }
+    .p-heading h1 {
+      font-size: 20px;
+    }
+    .p-price {
+      margin: 12px 0;
+      padding: 7px 11px;
+    }
+    .p-price strong {
+      font-size: 24px;
+    }
+    .cart-line {
+      flex-wrap: wrap;
+    }
+    .cart-line .grow {
+      min-width: 55%;
+    }
+    .cart-line img {
+      width: 48px;
+      height: 48px;
+    }
+    .cart-line .line-amount {
+      margin-left: auto;
+    }
+    .history-link {
+      padding: 12px;
+    }
+    .history-link .row {
+      gap: 8px;
+      font-size: 12px;
+    }
+    .history-link img {
+      width: 42px;
+      height: 42px;
+    }
+    .cart-top h1 {
+      font-size: 25px;
+    }
+    .cart-top {
+      margin: 16px 0;
+    }
+    .delivered .unit {
+      flex-wrap: wrap;
+    }
+    .order-box .right {
+      text-align: left;
+    }
+  }
+  @media (max-width: 380px) {
+    .head-right {
+      gap: 7px;
+    }
+    .sh-brand,
+    .lz-brand,
+    .web-brand {
+      font-size: 17px;
+    }
+    .head-inner {
+      gap: 6px;
+    }
+    .shop-switch {
+      font-size: 11px;
+      padding: 8px 6px;
+    }
+    .category,
+    .category-row .saved-btn {
+      font-size: 11px;
+    }
+    .retail-text {
+      padding: 8px;
+    }
+    .stock-info {
+      font-size: 10px;
+    }
+    .store-profile h1 {
+      font-size: 16px;
+    }
+    .follow {
+      padding: 6px;
+    }
+    .trip-body b {
+      font-size: 13px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & * {
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  .mobile-plan img {
+    width: 65px;
+    height: 65px;
+    border-radius: 5px;
+    object-fit: cover;
+  }
+  .mobile-plan strong {
+    font-size: 18px;
+    color: var(--accent-ink);
+  }
+  .mobile-plan .checkout-total {
+    padding-bottom: 0;
+  }
+  .mobile-plan .spec {
+    display: grid;
+  }
+  .mobile-plan .quantity {
+    display: flex;
+    align-items: center;
+  }
+  .mobile-plan .quantity > b {
+    padding: 0;
+  }
+  dialog.modal:has(.mobile-plan) {
+    margin: auto auto 0;
+    max-width: 100vw;
+    width: 650px;
+    border: 0;
+    border-radius: 17px 17px 0 0;
+    max-height: 92dvh;
+  }
+  dialog.modal:has(.mobile-plan) .pay-now {
+    margin: 0;
+  }
+  &.lazada dialog.modal .buy-confirm {
+    background: #ffb916;
+    border-color: #ffb916;
+    color: #512e00;
+  }
+  @media (max-width: 765px) {
+    & main:has(.buybar) {
+      padding-bottom: 100px;
+    }
+    & .buybar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 5;
+      background: white;
+      padding: 10px 3.5% max(10px, env(safe-area-inset-bottom));
+      box-shadow: 0 -2px 12px #13142d12;
+    }
+    & .buybar button {
+      min-height: 45px;
+    }
+    & .detail-meta {
+      margin-top: 2px;
+    }
+    & .spec button,
+    & .amount button {
+      scroll-margin-bottom: 90px;
+    }
+    & .msearch input {
+      font-size: 14px;
+    }
+  }
+}

@@ -1,133 +1,11 @@
 import { useState } from 'react';
-import { ArrowRight, ChevronRight, Minus, Plus, ShoppingCart } from 'lucide-react';
-import {
-  useStudio,
-  destinations,
-  Flag,
-  Country,
-  Field,
-  CopyText,
-  Choice,
-  Panel,
-  Tag,
-  variation,
-  label,
-  data,
-  type Plan,
-} from './common.js';
+import { ArrowRight, ChevronRight } from 'lucide-react';
+import { useStudio, destinations, Flag, Country, Field, CopyText, Choice, Panel, Tag, variation, label, type Plan } from './common.js';
 
-const bySize = (a: Plan, b: Plan) => (a.gb ?? Infinity) - (b.gb ?? Infinity) || a.days - b.days;
-export function Shop() {
-  const { plans, plan: p, choose, run } = useStudio();
-  const [qty, set] = useState(3);
-  const [request, rekey] = useState(() => crypto.randomUUID());
-  const published = plans.filter((x) => variation(x)?.listed && variation(x)?.price);
-  const similar = published.filter((x) => variation(x)?.listing === variation(p)?.listing).sort(bySize);
-  function pick(country: string, daily: boolean, gb = p.gb, days = p.days) {
-    const group = published.filter((x) => x.country === country && x.daily === daily).sort(bySize);
-    const options = group.filter((x) => x.gb === gb);
-    const target = options.find((x) => x.days === days) ?? options[0] ?? group[0];
-    if (target) {
-      choose(target);
-      rekey(crypto.randomUUID());
-    }
-  }
-  const v = variation(p)!;
-  const change = (delta: number) => {
-    set(qty + delta);
-    rekey(crypto.randomUUID());
-  };
-  return (
-    <>
-      <div className="title">
-        <h1>Choose your travel eSIM</h1>
-      </div>
-      <div className="cols">
-        <section className="surface padded stack shop">
-          <div className="spread wrap">
-            <h2>Destination</h2>
-            <Choice title="Destination" items={destinations} value={p.country} onPick={(k) => pick(k, p.daily)} />
-          </div>
-          <div className="row tabs">
-            {[true, false].map((d) => (
-              <button key={String(d)} className="btn option" aria-pressed={p.daily === d} onClick={() => pick(p.country, d)}>
-                {d ? 'Day pass' : 'Data plan'}
-              </button>
-            ))}
-          </div>
-          <div>
-            <h3>{p.daily ? 'Daily allowance' : 'Total data'}</h3>
-            <div className="row wrap top">
-              {[...new Map(similar.map((x) => [x.gb, x])).values()].map((x) => (
-                <button key={data(x)} className="btn option" aria-pressed={x.gb === p.gb} onClick={() => pick(p.country, p.daily, x.gb)}>
-                  {data(x)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <h3>Duration in days</h3>
-            <div className="row wrap top days">
-              {similar
-                .filter((x) => x.gb === p.gb)
-                .map((x) => (
-                  <button
-                    key={x.days}
-                    className="btn option"
-                    aria-pressed={x.days === p.days}
-                    onClick={() => pick(p.country, p.daily, p.gb, x.days)}
-                  >
-                    {x.days}
-                  </button>
-                ))}
-            </div>
-          </div>
-          <div className="spread">
-            <h3>Quantity</h3>
-            <div className="row counter">
-              <button className="icon" aria-label="Decrease" disabled={qty === 1} onClick={() => change(-1)}>
-                <Minus size={16} />
-              </button>
-              <b>{qty}</b>
-              <button className="icon" aria-label="Increase" disabled={qty === 10} onClick={() => change(1)}>
-                <Plus size={16} />
-              </button>
-            </div>
-          </div>
-        </section>
-        <aside className="surface padded stack">
-          <h2>Order summary</h2>
-          <Country p={p} />
-          <p>
-            {p.rule}. Activate within {p.validity} days of purchase.
-          </p>
-          <dl>
-            <Field name="Unit price">RM {v.price}</Field>
-            <Field name="Quantity">{qty}</Field>
-          </dl>
-          <div className="spread">
-            <h3>Total</h3>
-            <h2>RM {(Number(v.price) * qty).toFixed(2)}</h2>
-          </div>
-          <button
-            className="btn primary widebtn"
-            disabled={!v.listed || !v.price}
-            onClick={() => void run({ type: 'pay', request, qty, sku: v.sku, price: v.price! })}
-          >
-            <ShoppingCart size={17} />
-            {v.listed ? 'Simulate payment' : 'Unavailable'}
-          </button>
-          <small>Demo checkout. No payment will be taken.</small>
-        </aside>
-      </div>
-    </>
-  );
-}
-
-const shops: Record<string, string> = { SP1: 'Shopee MY', LZ1: 'Lazada MY', WEB: 'Website' };
+import { bySize, shops, shopCodes, type Shop } from './store/model.js';
 export function Listings() {
-  const { plans, state, choose, go } = useStudio();
-  const [shop, select] = useState('SP1'),
+  const { plans, state, choose, go, shopping } = useStudio();
+  const [shop, select] = useState<Shop>('SP1'),
     [place, filter] = useState('CN');
   const [group, open] = useState<string>(),
     [plan, show] = useState<Plan>();
@@ -146,7 +24,7 @@ export function Listings() {
         Number(pb[0]!.daily) - Number(pa[0]!.daily) ||
         a.localeCompare(b, undefined, { numeric: true }),
     );
-  const max = shop === 'SP1' ? 50 : shop === 'LZ1' ? 60 : Infinity;
+  const max = shop.startsWith('SP') ? 50 : shop === 'LZ1' ? 60 : Infinity;
   const variant = plan && variation(plan, shop);
   const close = () => {
     open(undefined);
@@ -159,16 +37,16 @@ export function Listings() {
         <Choice title="Destination" items={{ '': 'All destinations', ...destinations }} value={place} onPick={filter} />
       </div>
       <div className="row wrap channels">
-        {Object.entries(shops).map(([key, title]) => (
+        {shopCodes.map((key) => (
           <button key={key} className="btn option" aria-pressed={key === shop} onClick={() => select(key)}>
-            {title}
+            {shops[key].title}
           </button>
         ))}
       </div>
       <p className="top bottom">
         {groups.size} listings across all destinations · {[...groups.values()].flat().length} products mapped ·{' '}
         {isFinite(max) ? 'Up to ' + max + ' options per listing' : 'No variation limit'}
-        {shop === 'SP1' ? ' · Price ratio up to 7×' : ''}
+        {shop.startsWith('SP') ? ' · Price ratio up to 7×' : ''}
       </p>
       <div className="surface groups">
         {rows.map(([code, ps]) => {
@@ -185,7 +63,7 @@ export function Listings() {
                   .map((x) => (x.gb === null ? 'Unlimited' : x.gb + ' GB')),
               ),
             );
-          const ok = ps.length <= max && (shop !== 'SP1' || hi <= lo * 7);
+          const ok = ps.length <= max && (!shop.startsWith('SP') || hi <= lo * 7);
           return (
             <button key={code} className="group" onClick={() => open(code)}>
               <span className="country">
@@ -248,11 +126,13 @@ export function Listings() {
             <button
               className="btn primary"
               onClick={() => {
+                shopping.switchShop(shop);
+                shopping.quantity(1);
                 choose(plan);
-                go('shop');
+                go('product');
               }}
             >
-              View on website <ArrowRight size={15} />
+              View in store <ArrowRight size={15} />
             </button>
           }
         >
@@ -271,8 +151,8 @@ export function Listings() {
           </dl>
           <h3>Channel mapping</h3>
           <dl>
-            {Object.entries(shops).map(([key, t]) => (
-              <Field key={key} name={t}>
+            {shopCodes.map((key) => (
+              <Field key={key} name={shops[key].title}>
                 {variation(plan, key)?.listing}
               </Field>
             ))}

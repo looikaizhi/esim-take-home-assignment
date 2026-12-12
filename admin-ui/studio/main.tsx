@@ -22,10 +22,13 @@ import { Theme, Mark } from '../src/ui.js';
 import { LoginPage } from '../src/login-page.js';
 import { Context, Panel, type Action, type Page, type Plan, type State } from './common.js';
 import { Provider } from './provider.js';
-import { Listings, Shop } from './catalogue.js';
+import { Storefront } from './store/storefront.js';
+import { useShopping } from './store/model.js';
+import { Listings } from './catalogue.js';
 import { Orders } from './orders.js';
 import '../src/admin.css';
 import './studio.css';
+import './store/store.css';
 
 const tabs = {
   provider: [
@@ -34,7 +37,11 @@ const tabs = {
   ],
   buyer: [
     ['shop', 'Shop plans', ShoppingBag],
-    ['buyer', 'My eSIMs', CardSim],
+    ['product', 'Plan details', ShoppingBag],
+    ['cart', 'Shopping cart', ShoppingBag],
+    ['checkout', 'Checkout', ShoppingBag],
+    ['history', 'My purchases', CardSim],
+    ['buyer', 'Order details', CardSim],
   ],
   admin: [
     ['orders', 'Orders', ClipboardList],
@@ -65,15 +72,18 @@ function App() {
   const [note, alert] = useState(''),
     [panel, open] = useState(''),
     [revision, bump] = useState(0);
+  const shopping = useShopping(plans);
   const generation = useRef(0),
     saving = useRef(false);
   const role = roles.find(([r]) => tabs[r].some(([p]) => p === page))![0];
   const base = useRef<Record<typeof role, Page>>({ provider: 'sim', buyer: 'shop', admin: 'orders' });
   const go = (p: Page) => {
+    window.scrollTo(0, 0);
     location.hash = p;
     show(p);
   };
   const clear = () => {
+    shopping.reset();
     login(false);
     set(undefined);
     catalogue([]);
@@ -131,10 +141,14 @@ function App() {
       bump((x) => x + 1);
       if (next.order) select(next.order);
       if (action.type === 'phone' && next.order) {
+        const found = next.orders.find((x) => x.id === next.order);
+        if (found) shopping.switchShop(found.shop);
+        shopping.receipt('');
         base.current.admin = 'orders';
         base.current.buyer = 'buyer';
       }
-      if (action.type === 'pay') {
+      if (action.type === 'pay' || action.type === 'checkout') {
+        shopping.receipt(next.order ?? '');
         search('');
         base.current.admin = 'orders';
         base.current.provider = 'sim';
@@ -144,6 +158,7 @@ function App() {
       if (action.type === 'card' && action.action === 'request') base.current.admin = 'orders';
       if (action.type === 'reset') {
         search('');
+        shopping.reset();
         select('');
         choose('WEB-CN-DAY-1GB-03D');
         base.current = { provider: 'sim', buyer: 'shop', admin: 'orders' };
@@ -183,6 +198,7 @@ function App() {
     <Context.Provider
       value={{
         state,
+        shopping,
         plans,
         plan,
         choose: (p) => choose(p.variations.find((v) => v.shop === 'WEB')!.sku),
@@ -195,7 +211,7 @@ function App() {
           search(iccid);
           go('sim');
         },
-        order: state.orders.some((o) => o.id === order) ? order : (state.orders[0]?.id ?? ''),
+        order: state.orders.some((o) => o.id === order) ? order : state.orders[0]?.id ?? '',
         select,
         run,
       }}
@@ -236,73 +252,75 @@ function App() {
           </div>
         </div>
       </div>
-      <header>
-        <div className="bar">
-          <a className="logo" href={'#' + tabs[role][0][0]}>
-            <Mark />
-            eSIM<span>{role === 'buyer' ? 'store' : role}</span>
-          </a>
-          <nav>
-            {tabs[role].map(([p, t, I]) => (
-              <a className="navitem" key={p} href={'#' + p} aria-current={p === page ? 'page' : undefined}>
-                <I size={17} />
-                {t}
+      {role === 'buyer' ? (
+        <Storefront />
+      ) : (
+        <>
+          <header>
+            <div className="bar">
+              <a className="logo" href={'#' + tabs[role][0][0]}>
+                <Mark />
+                eSIM<span>{role}</span>
               </a>
-            ))}
-          </nav>
-          <div className="meta">
-            {role === 'provider' ? (
-              <span className="sandbox">
-                <Radio size={15} />
-                Mock provider
-              </span>
-            ) : role === 'admin' ? (
-              <a href="/admin/" target="_blank" rel="noreferrer">
-                Full admin ↗
-              </a>
-            ) : (
-              'Malaysia · MYR'
-            )}
-            <button className="icon" aria-label="Refresh" onClick={() => void refresh()}>
-              <RefreshCw size={16} />
-            </button>
-          </div>
-        </div>
-      </header>
-      <main>
-        {role === 'provider' ? (
-          <Provider key={page} />
-        ) : page === 'shop' ? (
-          <Shop />
-        ) : page === 'listings' ? (
-          <Listings />
-        ) : (
-          <Orders key={page} />
-        )}
-      </main>
+              <nav>
+                {tabs[role].map(([p, t, I]) => (
+                  <a className="navitem" key={p} href={'#' + p} aria-current={p === page ? 'page' : undefined}>
+                    <I size={17} />
+                    {t}
+                  </a>
+                ))}
+              </nav>
+              <div className="meta">
+                {role === 'provider' ? (
+                  <span className="sandbox">
+                    <Radio size={15} />
+                    Mock provider
+                  </span>
+                ) : (
+                  <a href="/admin/" target="_blank" rel="noreferrer">
+                    Full admin ↗
+                  </a>
+                )}
+                <button className="icon" aria-label="Refresh" onClick={() => void refresh()}>
+                  <RefreshCw size={16} />
+                </button>
+              </div>
+            </div>
+          </header>
+          <main>{role === 'provider' ? <Provider key={page} /> : page === 'listings' ? <Listings /> : <Orders key={page} />}</main>
+        </>
+      )}
       {panel === 'guide' && (
         <Panel wide title="Demo guide" close={() => open('')}>
           <p className="note">
-            Local PostgreSQL and real order processing. The provider, payments and data usage are simulated. Each action runs the relevant
-            jobs.
+            Local PostgreSQL and real order processing. The provider, payments and data usage are simulated. Each action runs the
+            relevant jobs.
           </p>
           <div>
             <h3>1. Compare channel listings</h3>
-            <p>Open Admin → Listings. Pick a variation to see its SKU, pricing and mapping. Use Storefront for the buyer’s view.</p>
+            <p>
+              Open Admin → Listings. Pick a variation to see its SKU, pricing and mapping. In Storefront, use the shop menu at the top
+              right to compare the same plan on the website, Shopee and Lazada. Each shop keeps its own cart and orders.
+            </p>
           </div>
           <div>
             <h3>2. Queue duplicate webhooks</h3>
-            <p>Apply one rule in Provider. Purchase three China 1 GB/day, 3-day eSIMs in Storefront. The rule affects one unit.</p>
+            <p>
+              Apply one rule in Provider. On the website, choose China and purchase three 1 GB/day, 3-day eSIMs in Storefront. The rule
+              affects one unit.
+            </p>
           </div>
           <div>
             <h3>3. Check the order</h3>
-            <p>In Admin, inspect five issuance callbacks, three deliveries and three costs. Replay the paid order and compare counts.</p>
+            <p>
+              In Admin, inspect five issuance callbacks, three deliveries and three costs. Replay the paid order and compare counts.
+            </p>
           </div>
           <div>
             <h3>4. Refund one eSIM</h3>
             <p>
-              Follow a card’s Provider link. Install it and start use. Request a refund in My eSIMs, approve it in Admin and record the USD
-              credit separately. Check the two remaining codes.
+              Follow a card’s Provider link. Install it and start use. Request a refund in My eSIMs, approve it in Admin and record the
+              USD credit separately. Check the two remaining codes.
             </p>
           </div>
           <p>For timeouts and lost notifications, use Run scheduled step in Admin to bring the retry or lookup forward.</p>
@@ -318,7 +336,9 @@ function App() {
             </button>
           }
         >
-          <p>Clear this simulator’s queue, event view and visible order list for all tabs. Saved database records are kept.</p>
+          <p>
+            Clear this tab’s carts and the simulator’s queue, events and visible orders for all tabs. Saved database records are kept.
+          </p>
         </Panel>
       )}
       {busy && (

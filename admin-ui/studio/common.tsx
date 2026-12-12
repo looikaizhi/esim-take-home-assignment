@@ -1,12 +1,14 @@
+import type { useShopping } from './store/model.js';
 import { createContext, useContext, useRef, useEffect, useId, useState, type ReactNode } from 'react';
 import { ChevronDown, Copy, Check, X } from 'lucide-react';
 import type { State, Plan, Action } from '../../demo/studio/controller.js';
 
 export type { State, Plan, Action };
 export type Card = State['cards'][number];
-export type Page = 'sim' | 'events' | 'shop' | 'buyer' | 'orders' | 'listings';
+export type Page = 'sim' | 'events' | 'shop' | 'product' | 'cart' | 'checkout' | 'history' | 'buyer' | 'orders' | 'listings';
 export interface Studio {
   state: State;
+  shopping: ReturnType<typeof useShopping>;
   plans: Plan[];
   plan: Plan;
   choose: (p: Plan) => void;

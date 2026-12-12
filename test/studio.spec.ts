@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { expect, it, onTestFinished } from 'vitest';
 import { StudioModule } from '../demo/studio/module.js';
+import { Markets } from '../demo/studio/markets.js';
 import { Simulator } from '../demo/studio/provider.js';
 import type { Action, Detail, State } from '../demo/studio/controller.js';
 import { useTestDatabase } from './support/database.js';
@@ -21,7 +22,10 @@ async function start() {
   sim.fake.options.lateAfterMs = 1200;
   onTestFinished(() => sim.fake.close());
   config.provider.baseUrl = sim.fake.url;
-  const module = await Test.createTestingModule({ imports: [StudioModule.with(config, sim)] })
+  const markets = new Markets();
+  Object.assign(config, await markets.start(config));
+  onTestFinished(() => markets.close());
+  const module = await Test.createTestingModule({ imports: [StudioModule.with(config, sim, markets)] })
     .overrideProvider(ProviderGateway)
     .useValue(new HttpProviderGateway({ ...config.provider, timeoutMs: 400 }))
     .compile();
@@ -30,6 +34,7 @@ async function start() {
   onTestFinished(() => app.close());
   config.publicUrl = await app.getUrl();
   sim.fake.options.callbackUrl = config.publicUrl + '/webhooks/provider';
+  await markets.connect(app, config.publicUrl);
   const client = request.agent(app.getHttpServer());
   await client.get(path + '/state').expect(401);
   await client
@@ -130,3 +135,60 @@ it('honours ordered faults, rejects tampered prices, and keeps queue edits separ
   for (const card of [order.cards[4]!, order.cards[6]!]) await act({ type: 'card', action: 'advance', id: card.id });
   expect((await detail(order.id)).costs).toBe(6);
 });
+
+for (const shop of ['WEB', 'SP1', 'SP2', 'LZ1'] as const) {
+  it(shop + ' accepts a mixed cart once and hides only the selected code during a refund', async () => {
+    const { act, detail, client } = await start();
+    const cart = {
+      type: 'checkout' as const,
+      shop,
+      request: randomUUID(),
+      lines: [
+        { sku: shop + '-CN-DAY-1GB-03D', qty: 2, price: '14.88' },
+        { sku: shop + '-CN-DATA-5GB-03D', qty: 1, price: '27.84' },
+      ],
+    };
+    await client
+      .post(path + '/action')
+      .send({ ...cart, lines: [{ ...cart.lines[0], price: '1.00' }] })
+      .expect(409);
+    expect(await db.order.count()).toBe(0);
+    await client
+      .post(path + '/action')
+      .send({ ...cart, shop: shop === 'WEB' ? 'SP2' : 'WEB' })
+      .expect(409);
+    const { order } = await act(cart);
+    await client
+      .post(path + '/action')
+      .send({ ...cart, lines: cart.lines.slice(0, 1) })
+      .expect(409);
+    await act(cart);
+    const saved = await detail(order);
+    expect([saved.shop, saved.calls, saved.costs, saved.amount, saved.submissions]).toEqual([shop, 3, 3, '57.60', 2]);
+    expect(saved.cards.filter((c) => c.delivery)).toHaveLength(3);
+    expect(JSON.stringify(saved)).not.toContain('LPA:');
+    const ledger = await db.financeEntry.findMany({ where: { orderId: saved.internal, source: 'PROVIDER_COST' } });
+    expect(ledger.map((e) => e.amountMyr.toFixed(2)).sort()).toEqual(['-18.56', '-9.92', '-9.92']);
+    const { id } = saved.cards.filter((c) => c.sku === cart.lines[0]!.sku)[1]!;
+    const visible = async () => {
+      const res = await client
+        .get(saved.page || path + '/orders/' + order + '/chat')
+        .set('accept', 'application/json')
+        .expect(200);
+      return ((saved.page ? res.body.cards : res.body) as { id: string; lpa?: string }[]).filter((c) => !!c.lpa).map((c) => c.id);
+    };
+    expect(await visible()).toHaveLength(3);
+    await act({ type: 'card', action: 'request', id });
+    expect(await visible()).not.toContain(id);
+    await act({ type: 'card', action: 'withdraw', id });
+    expect(await visible()).toHaveLength(3);
+    await act({ type: 'card', action: 'request', id });
+    const refund = (await detail(order)).cards.find((c) => c.id === id)!.refund!.id;
+    await act({ type: 'approve', refund, id, seen: 'unused' });
+    const done = await detail(order);
+    expect(done.cards.find((c) => c.id === id)?.refund).toMatchObject({ status: 'APPROVED', amount: '14.88' });
+    expect(await visible()).toHaveLength(2);
+    expect(await visible()).not.toContain(id);
+    expect(done.calls).toBe(3);
+  });
+}

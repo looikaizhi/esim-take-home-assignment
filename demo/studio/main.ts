@@ -7,6 +7,7 @@ import { AppLogger } from '../../src/shared/logger.js';
 import { migrateDatabase } from '../../prisma/scratch-database.js';
 import { seedCatalogue } from '../../prisma/seed-catalogue.js';
 import { StudioModule } from './module.js';
+import { Markets } from './markets.js';
 import { Simulator } from './provider.js';
 
 const base = loadConfigOrExit();
@@ -31,26 +32,35 @@ migrateDatabase(url.href);
 const simulator = new Simulator();
 await simulator.start(base.provider);
 simulator.fake.options.callbackUrl = publicUrl + '/webhooks/provider';
-const config = { ...base, databaseUrl: url.href, port, publicUrl, provider: { ...base.provider, baseUrl: simulator.fake.url } };
+const markets = new Markets();
+const config = {
+  ...base,
+  ...(await markets.start(base)),
+  databaseUrl: url.href,
+  port,
+  publicUrl,
+  provider: { ...base.provider, baseUrl: simulator.fake.url },
+};
 
-const app = await NestFactory.create<NestExpressApplication>(StudioModule.with(config, simulator), {
+const app = await NestFactory.create<NestExpressApplication>(StudioModule.with(config, simulator, markets), {
   rawBody: true,
   logger: new AppLogger(),
 });
 try {
   await seedCatalogue(app.get(Database), JSON.parse(readFileSync('data/provider-products.json', 'utf8')), config.pricing);
+  await markets.connect(app, publicUrl);
   app.useStaticAssets('dist/admin-ui', { prefix: '/admin' });
   app.useStaticAssets('dist/studio', { prefix: '/studio' });
   await app.listen(port, '127.0.0.1');
   console.log('Showcase ready: ' + publicUrl + '/studio/');
   const stop = async () => {
-    await simulator.fake.close();
+    await Promise.all([simulator.fake.close(), markets.close()]);
     await app.close();
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 } catch (error) {
-  await simulator.fake.close();
+  await Promise.all([simulator.fake.close(), markets.close()]);
   await app.close();
   throw error;
 }

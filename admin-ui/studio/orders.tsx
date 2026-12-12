@@ -1,5 +1,6 @@
 import { QRCode } from 'antd';
-import { ArrowUpRight, CircleCheck, Repeat2, TriangleAlert } from 'lucide-react';
+import { shops, cents, rm } from './store/model.js';
+import { ArrowLeft, MessageCircle, QrCode, ArrowUpRight, CircleCheck, Repeat2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Detail, Unit } from '../../demo/studio/controller.js';
 import type { OrderPage, ShownCard } from '../../src/channels/website/order-page-api.js';
@@ -15,14 +16,14 @@ import {
   Tag,
   short,
   useStudio,
-  variation,
+  label as planLabel,
   destinations,
   type Plan,
 } from './common.js';
 import { Traces } from './provider.js';
 
 type Dialog = 'receipts' | 'audit' | 'ask' | 'review' | 'credit';
-function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void; u: Unit; o: Detail; p: Plan }) {
+function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void; u: Unit; o: Detail; p?: Plan }) {
   const { run } = useStudio(),
     [amount, set] = useState(''),
     [review, load] = useState<ReviewedCard>(),
@@ -39,12 +40,14 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
     return (
       <Panel wide title={audit ? 'Card ' + u.seq + ' activity' : 'Webhook receipts'} close={close}>
         <div>
-          <h3>Website order {short(o.id)}</h3>
+          <h3>
+            {shops[o.shop].title} order {short(o.id)}
+          </h3>
           <p>{events.length} delivery attempts · Newest first</p>
         </div>
         {audit && (
           <dl>
-            <Field name="Seller SKU">{variation(p)?.sku}</Field>
+            <Field name="Seller SKU">{u.sku}</Field>
             {u.attempt && (
               <>
                 <Field name="Channel order">
@@ -74,9 +77,9 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
     ask = dialog === 'ask';
   return (
     <Panel title={credit ? 'Record provider credit' : ask ? 'Request a refund?' : 'Review refund'} close={close}>
-      <Country p={p} />
+      {p ? <Country p={p} /> : <b>{u.sku}</b>}
       <div>
-        Card {u.seq} · RM {o.unit}
+        Card {u.seq} · RM {u.unit}
       </div>
       {u.iccid && <CopyText text={u.iccid} />}
       {ask ? (
@@ -109,13 +112,16 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
           {credit ? (
             <p>Enter the credit agreed with the provider outside the system. Enter zero if no amount was returned.</p>
           ) : (
-            <p>Usage · {review!.usage}. Approval permanently hides this code. A card in use will be submitted for termination.</p>
+            <p>
+              {o.shop !== 'WEB' && 'Simulate a decision in ' + shops[o.shop].brand + ' Seller Center. '}Usage · {review!.usage}.
+              Approval permanently hides this code. A card in use will be submitted for termination.
+            </p>
           )}
           {credit || !review?.defaultMyr ? (
             <MoneyInput
               title={credit ? 'Credit received (USD)' : 'Buyer refund (MYR)'}
               value={amount}
-              max={Number(credit ? p.usd : o.unit)}
+              max={Number(credit ? p?.usd ?? Infinity : u.unit)}
               change={set}
             />
           ) : (
@@ -141,8 +147,10 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
   );
 }
 
-function CardRow({ u, buyer, shown, show }: { u: Unit; buyer: boolean; shown?: ShownCard; show: (dialog: Dialog) => void }) {
-  const { run, locate } = useStudio();
+type Code = Pick<ShownCard, 'id' | 'status'> & { lpa?: string | null };
+function CardRow({ u, buyer, shown, show }: { u: Unit; buyer: boolean; shown?: Code; show: (dialog: Dialog) => void }) {
+  const { run, locate, plans } = useStudio();
+  const plan = plans.find((p) => p.variations.some((v) => v.sku === u.sku));
   const pending = u.refund?.status === 'REQUESTED',
     approved = u.refund?.status === 'APPROVED',
     failed = u.status === 'FAILED';
@@ -185,6 +193,7 @@ function CardRow({ u, buyer, shown, show }: { u: Unit; buyer: boolean; shown?: S
             )}
           </div>
         )}
+        <span className="sub">{plan ? destinations[plan.country] + ' · ' + planLabel(plan) : u.sku}</span>
         <span className="sub">
           {pending
             ? 'Code hidden during review'
@@ -258,7 +267,7 @@ function Profit({ o }: { o: Detail }) {
         <h2>RM {profit.profitMyr}</h2>
       </div>
       <p className="small">
-        Website · Credits use the original purchase exchange rate. Enter the amount returned by the provider separately.
+        {shops[o.shop].title} · Credits use the original purchase exchange rate. Enter the amount returned by the provider separately.
       </p>
       <a className="link" href={'/admin/#/orders/' + o.internal} target="_blank" rel="noreferrer">
         Full order ledger <ArrowUpRight size={14} />
@@ -268,9 +277,9 @@ function Profit({ o }: { o: Detail }) {
 }
 
 export function Orders() {
-  const { state, plans, page, order, select, revision, go, run } = useStudio(),
+  const { state, plans, page, order, select, revision, go, run, shopping } = useStudio(),
     buyer = page === 'buyer';
-  const [view, set] = useState<{ detail: Detail; buyer?: OrderPage }>(),
+  const [view, set] = useState<{ detail: Detail; buyer?: Code[] }>(),
     [error, fail] = useState('');
   const [panel, open] = useState<{ dialog: Dialog; unit: Unit }>();
   useEffect(() => {
@@ -281,11 +290,12 @@ export function Orders() {
     if (!order) return;
     async function load() {
       const detail = await get<Detail>('studio/orders/' + order);
-      let data: OrderPage | undefined;
-      if (buyer) {
+      let data: Code[] | undefined;
+      if (buyer && !detail.page) data = await get<Code[]>('studio/orders/' + order + '/chat');
+      else if (buyer) {
         const res = await fetch(detail.page, { headers: { accept: 'application/json' }, cache: 'no-store' });
         if (!res.ok) throw Error('Buyer order is unavailable.');
-        data = (await res.json()) as OrderPage;
+        data = ((await res.json()) as OrderPage).cards;
       }
       if (valid) set({ detail, buyer: data });
     }
@@ -308,42 +318,48 @@ export function Orders() {
   if (error) return <p role="alert">{error}</p>;
   const o = view?.detail;
   if (!o || o.id !== order) return <p>Loading order…</p>;
-  const forSku = (sku: string) => plans.find((p) => variation(p)?.sku === sku)!;
-  const sku = state.orders.find((x) => x.id === order)!.sku,
-    p = forSku(sku);
+  const forSku = (sku: string) => plans.find((p) => p.variations.some((v) => v.sku === sku));
+  const store = shops[o.shop],
+    web = o.shop === 'WEB';
   const n = o.cards.length,
     issued = o.cards.filter((u) => u.iccid).length,
     delivered = o.cards.filter((u) => u.delivery).length,
     returned = o.cards.filter((u) => u.refund?.status === 'APPROVED').length,
     pending = o.cards.filter((u) => u.refund?.status === 'REQUESTED').length;
   const ok = issued === n && delivered === n && o.costs === n;
-  const available = view?.buyer?.cards.filter((c) => c.status === 'ready').length;
+  const available = view?.buyer?.filter((c) => c.status === 'ready').length;
   return (
     <>
-      <div className="title spread wrap">
-        <h1>{buyer ? 'My eSIMs' : 'Orders'}</h1>
-        <div className="row wrap">
-          <Choice
-            title="Order"
-            value={order}
-            items={Object.fromEntries(state.orders.map((x) => [x.id, short(x.id) + ' · ' + destinations[forSku(x.sku).country]]))}
-            onPick={select}
-          />
-          {buyer ? (
-            <button className="btn" onClick={() => go('shop')}>
-              Shop plans
-            </button>
-          ) : (
+      {buyer ? (
+        <div className="cart-top">
+          <button className="link" onClick={() => go('history')}>
+            <ArrowLeft size={16} />
+            {web ? 'My eSIMs' : 'My Purchases'}
+          </button>
+          <h1>{shopping.placed === order ? 'Order placed' : 'Order details'}</h1>
+        </div>
+      ) : (
+        <div className="title spread wrap">
+          <h1>Orders</h1>
+          <div className="row wrap">
+            <Choice
+              title="Order"
+              value={order}
+              items={Object.fromEntries(
+                state.orders.map((x) => [x.id, short(x.id) + ' · ' + (destinations[forSku(x.sku)?.country ?? ''] ?? x.sku)]),
+              )}
+              onPick={select}
+            />
             <button className="btn" onClick={() => void run({ type: 'replay', order })}>
               <Repeat2 size={16} />
               Replay order
             </button>
-          )}
+          </div>
         </div>
-      </div>
-      <div className="cols detail">
+      )}
+      <div className={buyer ? 'checkout-layout' : 'cols detail'}>
         <div className="stack">
-          <section className="surface padded">
+          <section className={buyer ? 'order-box' : 'surface padded'}>
             <div className="spread wrap">
               <h2>Order {short(order)}</h2>
               <Tag color={pending || !ok ? 'warn' : returned ? 'violet' : 'green'}>
@@ -360,18 +376,23 @@ export function Orders() {
                           : 'Fulfilled'}
               </Tag>
             </div>
-            <div className="spread wrap top">
-              <Country p={p} />
-              <div className="right">
-                <b>RM {o.amount}</b>
-                <span className="sub">
-                  {n} × RM {o.unit}
-                </span>
-              </div>
-            </div>
+            {o.items.map((line) => {
+              const p = forSku(line.sku);
+              return (
+                <div key={line.sku} className="spread wrap top">
+                  {p ? <Country p={p} /> : line.sku}
+                  <div className="right">
+                    <b>{rm(cents(line.unitPriceMyr) * line.quantity)}</b>
+                    <span className="sub">
+                      {line.quantity} × RM {line.unitPriceMyr} · {line.sku}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
             {!buyer && (
               <div className="sub top">
-                Website · {sku} · {o.submissions} order submission{o.submissions === 1 ? '' : 's'}
+                {store.title} · RM {o.amount} · {o.submissions} order submission{o.submissions === 1 ? '' : 's'}
               </div>
             )}
           </section>
@@ -412,13 +433,26 @@ export function Orders() {
               </div>
             </section>
           )}
-          <div className="surface units">
+          <div className={buyer ? 'order-box delivered' : 'surface units'}>
+            {buyer && (
+              <>
+                <h2 className="row">
+                  {web ? <QrCode size={20} /> : <MessageCircle size={20} />}
+                  {web ? 'Your eSIMs' : store.brand + ' chat'}
+                </h2>
+                {!web && (
+                  <p className="msg">
+                    {store.name} · Delivery for order {short(o.id)}.
+                  </p>
+                )}
+              </>
+            )}
             {o.cards.map((u) => (
               <CardRow
                 key={u.id}
                 u={u}
                 buyer={buyer}
-                shown={view?.buyer?.cards.find((c) => c.id === u.id)}
+                shown={view?.buyer?.find((c) => c.id === u.id)}
                 show={(dialog) => open({ dialog, unit: u })}
               />
             ))}
@@ -426,14 +460,22 @@ export function Orders() {
         </div>
         <aside className="stack">
           {buyer ? (
-            <section className="surface padded stack">
-              <h2>Installation</h2>
-              <p>Each code belongs to one eSIM. Service starts on the first supported network connection.</p>
-              <p className="note">These codes come from the local provider and cannot activate real eSIMs.</p>
-              <p>Requesting a refund hides that code during review. Other cards remain available.</p>
-              <a className="link" href={o.page} target="_blank" rel="noreferrer">
-                Open buyer order page ↗
-              </a>
+            <section className="order-box bill">
+              <h2>{store.name}</h2>
+              <dl>
+                <Field name="Order total">RM {o.amount}</Field>
+                <Field name="Items">{n}</Field>
+                <Field name="Delivery">{web ? 'My eSIMs' : store.brand + ' chat'}</Field>
+              </dl>
+              <p>All codes are for testing. No payment was taken.</p>
+              {web && (
+                <a className="link top" href={o.page} target="_blank" rel="noreferrer">
+                  Open buyer order page ↗
+                </a>
+              )}
+              <button className="pay-now" onClick={() => go('shop')}>
+                Continue shopping
+              </button>
             </section>
           ) : (
             <>
@@ -456,7 +498,7 @@ export function Orders() {
           )}
         </aside>
       </div>
-      {panel && <Details dialog={panel.dialog} u={panel.unit} o={o} p={p} close={() => open(undefined)} />}
+      {panel && <Details dialog={panel.dialog} u={panel.unit} o={o} p={forSku(panel.unit.sku)} close={() => open(undefined)} />}
     </>
   );
 }
