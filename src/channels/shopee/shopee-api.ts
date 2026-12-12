@@ -3,16 +3,14 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { Clock } from '../../shared/clock.js';
 import { Config } from '../../shared/config.js';
+import { PlatformRefused } from '../platform-refused.js';
 
 const TIMEOUT_MS = 10_000;
 
 /** Shopee answered with an error: it did not do what it was asked. */
-export class ShopeeRefused extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(`Shopee refused: ${code}${message ? ` (${message})` : ''}`);
+export class ShopeeRefused extends PlatformRefused {
+  constructor(code: string, message: string) {
+    super('Shopee', code, message);
   }
 }
 

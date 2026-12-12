@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import type { Channel, Listing, Shop } from '../generated/prisma/client.js';
-import type { ChannelOrder } from '../orders/channel-order.js';
-import type { ChannelSettlement } from '../finance/channel-settlement.js';
-import type { ChannelRefund } from '../refunds/channel-refund.js';
-import { chatMessage } from './chat-message.js';
-import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type VariationPrice } from './marketplace.js';
+import type { Channel, Listing, Shop } from '../../src/generated/prisma/client.js';
+import type { ChannelOrder } from '../../src/orders/channel-order.js';
+import type { ChannelSettlement } from '../../src/finance/channel-settlement.js';
+import type { ChannelRefund } from '../../src/refunds/channel-refund.js';
+import { chatMessage } from '../../src/channels/chat-message.js';
+import { Marketplaces, type DeliverableCard, type MarketplaceAdapter, type VariationPrice } from '../../src/channels/marketplace.js';
 
 /**
- * Shopee or Lazada, in memory, until their clients are written: as agreed in the design, orders
- * run through it until then. It holds what it is given, which is nothing outside tests and the demo.
+ * Shopee or Lazada, in memory, for the tests of what the system does with an order whatever its
+ * platform. It holds what a test gives it, and records what the system sends.
  */
 export class InMemoryMarketplace implements MarketplaceAdapter {
   private readonly orders = new Map<string, { order: ChannelOrder; refunds: ChannelRefund[]; updatedAt: Date }>();

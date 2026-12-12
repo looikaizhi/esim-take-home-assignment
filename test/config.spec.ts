@@ -17,6 +17,10 @@ const complete = {
   SHOPEE_AUTH_URL: 'http://127.0.0.1:3300/auth',
   SHOPEE_PARTNER_ID: '2001887',
   SHOPEE_PARTNER_KEY: 'shopee-key',
+  LAZADA_BASE_URL: 'http://127.0.0.1:3400/rest/',
+  LAZADA_AUTH_URL: 'http://127.0.0.1:3400',
+  LAZADA_APP_KEY: '102030',
+  LAZADA_APP_SECRET: 'lazada-secret',
   ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   ENCRYPTION_KEY_VERSION: '2',
   FEE_RATE_SHOPEE: '0.18',
@@ -35,12 +39,13 @@ describe('loadConfig', () => {
       provider: { baseUrl: 'http://127.0.0.1:3200/openapi', accountId: 'CHANNEL_001', secret: 'provider-secret' },
       publicUrl: 'https://esim.example.com',
       shopee: { baseUrl: 'http://127.0.0.1:3300', authUrl: 'http://127.0.0.1:3300/auth', partnerId: 2001887, partnerKey: 'shopee-key' },
+      lazada: { baseUrl: 'http://127.0.0.1:3400/rest', authUrl: 'http://127.0.0.1:3400', appKey: '102030', appSecret: 'lazada-secret' },
       encryption: { key: Buffer.alloc(32, 7).toString('base64'), version: 2 },
       feeRates: { SHOPEE: new Decimal('0.18'), LAZADA: new Decimal('0.08'), WEBSITE: new Decimal('0.03') },
     });
   });
 
-  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'ADMIN_PASSWORD', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_BASE_URL', 'PROVIDER_ACCOUNT_ID', 'PROVIDER_SECRET', 'PUBLIC_URL', 'SHOPEE_BASE_URL', 'SHOPEE_AUTH_URL', 'SHOPEE_PARTNER_ID', 'SHOPEE_PARTNER_KEY', 'ENCRYPTION_KEY', 'ENCRYPTION_KEY_VERSION', 'FEE_RATE_SHOPEE', 'FEE_RATE_LAZADA', 'FEE_RATE_WEBSITE'])('names %s when it is missing or empty', (name) => {
+  it.each(['DATABASE_URL', 'PORT', 'WEBSITE_API_KEY', 'ADMIN_PASSWORD', 'PRICE_MARKUP', 'USD_TO_MYR', 'PROVIDER_BASE_URL', 'PROVIDER_ACCOUNT_ID', 'PROVIDER_SECRET', 'PUBLIC_URL', 'SHOPEE_BASE_URL', 'SHOPEE_AUTH_URL', 'SHOPEE_PARTNER_ID', 'SHOPEE_PARTNER_KEY', 'LAZADA_BASE_URL', 'LAZADA_AUTH_URL', 'LAZADA_APP_KEY', 'LAZADA_APP_SECRET', 'ENCRYPTION_KEY', 'ENCRYPTION_KEY_VERSION', 'FEE_RATE_SHOPEE', 'FEE_RATE_LAZADA', 'FEE_RATE_WEBSITE'])('names %s when it is missing or empty', (name) => {
     expect(() => loadConfig({ ...complete, [name]: undefined })).toThrow(`${name} is missing`);
     expect(() => loadConfig({ ...complete, [name]: '' })).toThrow(`${name} is missing`);
   });

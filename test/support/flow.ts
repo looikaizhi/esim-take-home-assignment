@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { onTestFinished } from 'vitest';
-import { InMemoryMarketplaces } from '../../src/channels/in-memory-marketplace.js';
+import { InMemoryMarketplaces } from './in-memory-marketplace.js';
 import { Marketplaces } from '../../src/channels/marketplace.js';
 import { MarketplaceEventsJob, MarketplaceOrders, MarketplacePollJob } from '../../src/channels/marketplace-orders.js';
 import { DeliveryJob } from '../../src/fulfilment/delivery-job.js';
@@ -41,8 +41,8 @@ export const twoCards = { ...order, orderId: 'W1003', totalPaidMyr: '29.76', ite
 export const runningApps = new Set<INestApplication<App>>();
 
 /** The application, with a hand on each of its doors and jobs. */
-export async function startFlow(provider: ProviderGateway, { shopeeAt = null as string | null } = {}) {
-  const started = await startApp({ provider, shopeeAt });
+export async function startFlow(provider: ProviderGateway, { shopeeAt = null as string | null, lazadaAt = null as string | null } = {}) {
+  const started = await startApp({ provider, shopeeAt, lazadaAt });
   runningApps.add(started.app);
   onTestFinished(async () => {
     runningApps.delete(started.app);

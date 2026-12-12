@@ -1,15 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import type { Channel } from '../generated/prisma/client.js';
-import { InMemoryMarketplace } from './in-memory-marketplace.js';
+import { LazadaMarketplace } from './lazada/lazada-marketplace.js';
 import { Marketplaces, type MarketplaceAdapter } from './marketplace.js';
 import { ShopeeMarketplace } from './shopee/shopee-marketplace.js';
 
-/** The marketplaces the system sells on. Lazada runs in memory until its client is written. */
+/** The marketplaces the system sells on. */
 @Injectable()
 export class PlatformMarketplaces extends Marketplaces {
-  private readonly lazada = new InMemoryMarketplace();
-
-  constructor(private readonly shopee: ShopeeMarketplace) {
+  constructor(
+    private readonly shopee: ShopeeMarketplace,
+    private readonly lazada: LazadaMarketplace,
+  ) {
     super();
   }
 

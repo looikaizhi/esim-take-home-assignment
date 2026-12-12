@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NestFactory } from '@nestjs/core';
+import { isoTime, startFakeLazada, type FakeLazada } from '../fake-server/fake-lazada.js';
 import { startFakeProvider, type FakeProvider } from '../fake-server/fake-provider.js';
 import { startFakeShopee, type FakeShopee } from '../fake-server/fake-shopee.js';
 import { emptyDatabase, migrateDatabase } from '../prisma/scratch-database.js';
@@ -9,10 +10,9 @@ import { seedCatalogue } from '../prisma/seed-catalogue.js';
 import { AppModule } from '../src/app.module.js';
 import { channelNames, destinationName, planName } from '../src/catalog/listing-text.js';
 import { sku } from '../src/catalog/grouping.js';
-import type { InMemoryMarketplace } from '../src/channels/in-memory-marketplace.js';
+import { LazadaTokens } from '../src/channels/lazada/lazada-tokens.js';
 import { ShopeeTokens } from '../src/channels/shopee/shopee-tokens.js';
-import { Marketplaces } from '../src/channels/marketplace.js';
-import { MarketplaceEventsJob, MarketplaceOrders } from '../src/channels/marketplace-orders.js';
+import { MarketplaceEventsJob } from '../src/channels/marketplace-orders.js';
 import type { ChannelSettlement } from '../src/finance/channel-settlement.js';
 import { Profits } from '../src/finance/profits.js';
 import { Reports, type ReportFigures } from '../src/finance/reports.js';
@@ -64,17 +64,20 @@ const CHANNELS: { channel: Channel; shop: string }[] = [
 
 /**
  * Orders from every channel, bought, delivered, refunded in three ways, down to their profit and
- * the report. Everything is the real system but the provider and Shopee, which are the fake
- * ones, and Lazada, which is in memory. Empties the database first, so it can be run again.
+ * the report. Everything is the real system but the provider, Shopee and Lazada, which are the
+ * fake ones. Empties the database first, so it can be run again.
  */
 export async function runDemo(config: Config, print: (line: string) => void): Promise<void> {
   migrateDatabase(config.databaseUrl);
   const provider = await startFakeProvider({ ...config.provider, callbackUrl: '' });
   const shopee = await startFakeShopee({ ...config.shopee, callbackUrl: '' });
+  const lazada = await startFakeLazada({ ...config.lazada, callbackUrl: '' });
   try {
     const shopeeAt = { ...config.shopee, baseUrl: shopee.url, authUrl: `${shopee.url}/auth` };
-    await runWith({ ...config, provider: { ...config.provider, baseUrl: provider.url }, shopee: shopeeAt }, provider, shopee, print);
+    const lazadaAt = { ...config.lazada, baseUrl: `${lazada.url}/rest`, authUrl: lazada.url };
+    await runWith({ ...config, provider: { ...config.provider, baseUrl: provider.url }, shopee: shopeeAt, lazada: lazadaAt }, { provider, shopee, lazada }, print);
   } finally {
+    await lazada.close();
     await shopee.close();
     await provider.close();
   }
@@ -82,8 +85,14 @@ export async function runDemo(config: Config, print: (line: string) => void): Pr
 
 /** Shopee's id of our shop SP1 in the fake Shopee. */
 const SHOPEE_SHOP = 100001;
+/** Lazada's id of our shop LZ1 in the fake Lazada. */
+const LAZADA_SELLER = '200001';
 
-async function runWith(config: Config, provider: FakeProvider, shopee: FakeShopee, print: (line: string) => void): Promise<void> {
+async function runWith(
+  config: Config,
+  { provider, shopee, lazada }: { provider: FakeProvider; shopee: FakeShopee; lazada: FakeLazada },
+  print: (line: string) => void,
+): Promise<void> {
   const app = await NestFactory.create(AppModule.with(config), {
     logger: new AppLogger({ logLevels: ['error', 'warn'] }),
     rawBody: true,
@@ -99,17 +108,22 @@ async function runWith(config: Config, provider: FakeProvider, shopee: FakeShope
     provider.options.callbackUrl = `${address}/webhooks/provider`;
     shopee.options.callbackUrl = `${address}/webhooks/shopee`;
     shopee.options.signedUrl = `${config.publicUrl}/webhooks/shopee`;
+    lazada.options.callbackUrl = `${address}/webhooks/lazada`;
 
     const products = new Map((await database.providerProduct.findMany()).map((p) => [p.productCode, p]));
     const shops = new Map((await database.shop.findMany()).map((s) => [s.code, s]));
-    // Shopee through its real client, against the fake Shopee: the seller has listed our listings
-    // in Seller Centre, and authorizes us. Lazada runs in memory until its client is written.
+    // Shopee and Lazada through their real clients, against the fake ones: the sellers have listed
+    // our listings in their seller centers, and authorize us.
     shopee.addShop(SHOPEE_SHOP, 'Shopee MY shop 1');
     for (const listing of await database.listing.findMany({ where: { shop: { code: 'SP1' } }, include: { variations: true } })) {
       shopee.addListing(SHOPEE_SHOP, listing.code, listing.variations.map((v) => v.sku));
     }
     await app.get(ShopeeTokens).authorize(shops.get('SP1')!, shopee.authorize(SHOPEE_SHOP), SHOPEE_SHOP);
-    const lazada = app.get(Marketplaces).adapterFor('LAZADA') as InMemoryMarketplace;
+    lazada.addSeller(LAZADA_SELLER, 'Lazada MY shop');
+    for (const listing of await database.listing.findMany({ where: { shop: { code: 'LZ1' } }, include: { variations: true } })) {
+      lazada.addProduct(LAZADA_SELLER, listing.variations.map((v) => v.sku));
+    }
+    await app.get(LazadaTokens).authorize(shops.get('LZ1')!, lazada.authorize(LAZADA_SELLER));
     const now = new Date();
     const orders = CHANNELS.flatMap(({ channel, shop }) =>
       SALES.map((sale) => {
@@ -140,25 +154,7 @@ async function runWith(config: Config, provider: FakeProvider, shopee: FakeShope
     /** The platform pushes that this order changed, and we read it afresh. */
     const changes = async (order: DemoOrder, refunded: boolean) => {
       if (order.channel === 'SHOPEE') return shopeeChanges(order, refunded);
-      lazada.put(
-        order.shop,
-        {
-          externalOrderId: order.externalOrderId,
-          status: 'PAID',
-          channelStatus: 'PAID',
-          placedAt: now,
-          paidAt: now,
-          buyerPaidMyr: order.paid,
-          items: [{ externalItemId: '1', sku: order.sku, quantity: order.quantity, unitPriceMyr: order.price }],
-          buyer: null,
-        },
-        now,
-        refunded
-          ? [{ externalRefundId: 'R1', status: 'APPROVED', reason: null, totalMyr: order.price, requestedAt: now, items: [{ externalItemId: '1', quantity: 1 }] }]
-          : [],
-      );
-      await app.get(MarketplaceOrders).recordPush(order.shop, order.externalOrderId, `${order.externalOrderId} ${refunded}`);
-      await app.get(MarketplaceEventsJob).runOnce();
+      return lazadaChanges(order, refunded);
     };
     /** On Shopee: the buyer orders, or Shopee accepts the return of one eSIM, and Shopee pushes that. */
     const shopeeChanges = async (order: DemoOrder, refunded: boolean) => {
@@ -184,6 +180,26 @@ async function runWith(config: Config, provider: FakeProvider, shopee: FakeShope
         shopee.updateOrder(SHOPEE_SHOP, sn, shopeeSeconds + 1, { order_status: 'TO_RETURN' });
       }
       await shopee.push(SHOPEE_SHOP, sn);
+      await app.get(MarketplaceEventsJob).runOnce();
+    };
+    /** On Lazada: the buyer orders, one order item for each eSIM, or Lazada refunds one of them, and Lazada pushes that. */
+    const lazadaChanges = async (order: DemoOrder, refunded: boolean) => {
+      const id = order.externalOrderId;
+      if (!refunded) {
+        // Sent twice, the order stays the one it was: its items keep their ids.
+        if (!lazada.sellers.get(LAZADA_SELLER)!.orders.has(id)) lazada.placeOrder(LAZADA_SELLER, { order_id: id, time: now.getTime(), lines: [{ sku: order.sku, quantity: order.quantity, price: Number(order.price.toFixed(2)) }] });
+      } else {
+        const [item] = lazada.sellers.get(LAZADA_SELLER)!.orders.get(id)!.items;
+        lazada.putReverse(LAZADA_SELLER, {
+          reverse_order_id: `${id}-R1`,
+          trade_order_id: id,
+          request_type: 'ONLY_REFUND',
+          time: now.getTime() + 1_000,
+          lines: [{ reverse_order_line_id: `${id}-R1-1`, trade_order_line_id: item!.order_item_id, reverse_status: 'REFUND_SUCCESS', refund_amount: Number(order.price.times(100).toFixed(0)) }],
+        });
+        lazada.updateItems(LAZADA_SELLER, id, now.getTime() + 1_000, 'returned', [item!.order_item_id]);
+      }
+      await lazada.push(LAZADA_SELLER, id, refunded ? 10 : 0);
       await app.get(MarketplaceEventsJob).runOnce();
     };
     const place = async (order: DemoOrder) => {
@@ -251,7 +267,19 @@ async function runWith(config: Config, provider: FakeProvider, shopee: FakeShope
     for (const order of refunds.filter((o) => o.channel !== 'WEBSITE')) {
       const money = settlement(order, config.feeRates[order.channel], now);
       if (order.channel === 'LAZADA') {
-        lazada.settle(order.shop, order.externalOrderId, money);
+        // Lazada pays out its transactions once the items are delivered, or returned.
+        const { items } = lazada.sellers.get(LAZADA_SELLER)!.orders.get(order.externalOrderId)!;
+        lazada.updateItems(LAZADA_SELLER, order.externalOrderId, now.getTime() + 2_000, 'delivered', items.filter((i) => i.status !== 'returned').map((i) => i.order_item_id));
+        for (const entry of money.entries) {
+          lazada.putTransaction(LAZADA_SELLER, order.externalOrderId, {
+            transaction_number: `${order.externalOrderId}-${entry.id}`,
+            amount: entry.amountMyr.toFixed(2),
+            fee_name: entry.label,
+            transaction_type: entry.label,
+            paid_status: 'Paid',
+            transaction_date: isoTime(now.getTime()).slice(0, 10),
+          });
+        }
         continue;
       }
       // Shopee releases the escrow once the order is completed.

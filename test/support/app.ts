@@ -2,8 +2,10 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
-import { InMemoryMarketplaces } from '../../src/channels/in-memory-marketplace.js';
+import { InMemoryMarketplace, InMemoryMarketplaces } from './in-memory-marketplace.js';
+import { LazadaMarketplace } from '../../src/channels/lazada/lazada-marketplace.js';
 import { Marketplaces } from '../../src/channels/marketplace.js';
+import { ShopeeMarketplace } from '../../src/channels/shopee/shopee-marketplace.js';
 import { Clock } from '../../src/shared/clock.js';
 import type { Config } from '../../src/shared/config.js';
 import { ProviderGateway } from '../../src/provider/provider-gateway.js';
@@ -15,6 +17,8 @@ export const testPricing = { markup: new Decimal('1.5'), usdToMyr: new Decimal('
 export const testWebsiteKey = 'test-website-key-of-32-characters';
 export const shopeePartnerId = 2001887;
 export const shopeePartnerKey = 'test-shopee-partner-key';
+export const lazadaAppKey = '102030';
+export const lazadaAppSecret = 'test-lazada-app-secret';
 export const testAdminPassword = 'test-admin-password';
 export const testEncryption = { key: Buffer.alloc(32, 9).toString('base64'), version: 1 };
 
@@ -27,6 +31,7 @@ export const testConfig = (databaseUrl = process.env.DATABASE_URL): Config => ({
   provider: { baseUrl: 'http://127.0.0.1:1/openapi', accountId: 'TEST', secret: providerSecret },
   publicUrl: 'https://esim.example.com',
   shopee: { baseUrl: 'http://127.0.0.1:1', authUrl: 'http://127.0.0.1:1/auth', partnerId: shopeePartnerId, partnerKey: shopeePartnerKey },
+  lazada: { baseUrl: 'http://127.0.0.1:1/rest', authUrl: 'http://127.0.0.1:1', appKey: lazadaAppKey, appSecret: lazadaAppSecret },
   encryption: testEncryption,
   feeRates: { SHOPEE: new Decimal('0.18'), LAZADA: new Decimal('0.08'), WEBSITE: new Decimal('0.03') },
 });
@@ -51,18 +56,30 @@ export class TestClock extends Clock {
 export async function startApp({
   databaseUrl = process.env.DATABASE_URL,
   provider = new FakeProvider() as ProviderGateway,
-  /** Shopee through its real client, at this address; otherwise every marketplace runs in memory. */
+  /** Shopee through its real client, at this address; otherwise it runs in memory. */
   shopeeAt = null as string | null,
+  /** Lazada through its real client, at this address; otherwise it runs in memory. */
+  lazadaAt = null as string | null,
 } = {}) {
   const clock = new TestClock();
-  const testing = Test.createTestingModule({
-    imports: [AppModule.with(shopeeAt ? { ...testConfig(databaseUrl), shopee: { ...testConfig(databaseUrl).shopee, baseUrl: shopeeAt, authUrl: `${shopeeAt}/auth` } } : testConfig(databaseUrl))],
+  const config = testConfig(databaseUrl);
+  let testing = Test.createTestingModule({
+    imports: [
+      AppModule.with({
+        ...config,
+        shopee: shopeeAt ? { ...config.shopee, baseUrl: shopeeAt, authUrl: `${shopeeAt}/auth` } : config.shopee,
+        lazada: lazadaAt ? { ...config.lazada, baseUrl: `${lazadaAt}/rest`, authUrl: lazadaAt } : config.lazada,
+      }),
+    ],
   })
     .overrideProvider(Clock)
     .useValue(clock)
     .overrideProvider(ProviderGateway)
     .useValue(provider);
-  const module = await (shopeeAt ? testing : testing.overrideProvider(Marketplaces).useClass(InMemoryMarketplaces)).compile();
+  if (!shopeeAt && !lazadaAt) testing = testing.overrideProvider(Marketplaces).useClass(InMemoryMarketplaces);
+  if (shopeeAt && !lazadaAt) testing = testing.overrideProvider(LazadaMarketplace).useValue(new InMemoryMarketplace());
+  if (lazadaAt && !shopeeAt) testing = testing.overrideProvider(ShopeeMarketplace).useValue(new InMemoryMarketplace());
+  const module = await testing.compile();
   const app: INestApplication<App> = module.createNestApplication({ rawBody: true });
   await app.init();
   return { app, clock, provider };

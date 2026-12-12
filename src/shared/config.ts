@@ -29,6 +29,10 @@ const variables = z.object({
   SHOPEE_AUTH_URL: z.url({ protocol: /^https?$/ }),
   SHOPEE_PARTNER_ID: z.string().regex(/^[1-9]\d*$/, 'must be a whole number').transform(Number),
   SHOPEE_PARTNER_KEY: z.string().min(1),
+  LAZADA_BASE_URL: z.url({ protocol: /^https?$/ }),
+  LAZADA_AUTH_URL: z.url({ protocol: /^https?$/ }),
+  LAZADA_APP_KEY: z.string().regex(/^[1-9]\d*$/, 'must be a whole number'),
+  LAZADA_APP_SECRET: z.string().min(1),
   ENCRYPTION_KEY: z.base64().refine((key) => Buffer.from(key, 'base64').length === 32, 'must be 32 bytes, in base64'),
   FEE_RATE_SHOPEE: feeRate,
   FEE_RATE_LAZADA: feeRate,
@@ -59,6 +63,15 @@ export abstract class Config {
     partnerId: number;
     /** Signs our calls, and Shopee's pushes. */
     partnerKey: string;
+  };
+  abstract readonly lazada: {
+    /** Of the API, such as https://api.lazada.com.my/rest. */
+    baseUrl: string;
+    /** Where a seller authorizes us and tokens are got, such as https://auth.lazada.com. */
+    authUrl: string;
+    appKey: string;
+    /** Signs our calls, and Lazada's pushes. */
+    appSecret: string;
   };
   /** Each channel's fee, as a share of what the buyer paid. */
   abstract readonly feeRates: Record<Channel, Decimal>;
@@ -94,6 +107,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       authUrl: result.data.SHOPEE_AUTH_URL,
       partnerId: result.data.SHOPEE_PARTNER_ID,
       partnerKey: result.data.SHOPEE_PARTNER_KEY,
+    },
+    lazada: {
+      baseUrl: result.data.LAZADA_BASE_URL.replace(/\/+$/, ''),
+      authUrl: result.data.LAZADA_AUTH_URL.replace(/\/+$/, ''),
+      appKey: result.data.LAZADA_APP_KEY,
+      appSecret: result.data.LAZADA_APP_SECRET,
     },
     feeRates: { SHOPEE: result.data.FEE_RATE_SHOPEE, LAZADA: result.data.FEE_RATE_LAZADA, WEBSITE: result.data.FEE_RATE_WEBSITE },
     encryption: { key: result.data.ENCRYPTION_KEY, version: result.data.ENCRYPTION_KEY_VERSION },

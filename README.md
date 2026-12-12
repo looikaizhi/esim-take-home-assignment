@@ -2,7 +2,7 @@
 
 Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The design is in [docs/design.md](docs/design.md).
 
-[Start](#start) · [Shopee](#shopee) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
+[Start](#start) · [Shopee](#shopee) · [Lazada](#lazada) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database)
 
 ## Start
 
@@ -14,7 +14,7 @@ cp .env.example .env   # settings; the values in it work as they are
 npm run db:up          # start PostgreSQL
 npm run db:migrate     # create the tables
 npm run seed           # load the 570 products, 4 shops and their listings
-npm run fake-server    # in a second terminal: the fake eSIM provider and the fake Shopee
+npm run fake-server    # in a second terminal: the fake eSIM provider, Shopee and Lazada
 npm start              # start the system
 ```
 
@@ -37,7 +37,7 @@ Opened in a browser, that address is the buyer's order page: each eSIM with its 
 
 The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
 
-Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Shopee runs through its real client, below; until the Lazada client is written, Lazada runs through an in-memory stand-in, which holds no orders outside the tests and the demo.
+Shopee and Lazada orders arrive by push and by a poll every 10 minutes, since pushes can be lost; either way the order is read afresh, and bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Both run through their real clients, below.
 
 Prices are the provider's cost × `PRICE_MARKUP` × `USD_TO_MYR` unless an admin sets one, and are published one listing at a time. A cost change that moves a price by more than 20% waits for an admin, a listing whose prices would break Shopee's 7× stops publishing, and a price that falls below cost after the channel's fee (`FEE_RATE_*`) is flagged. A product the provider stops selling goes out of stock everywhere, its listing kept. The product list is read once a day, every page before anything changes.
 
@@ -79,6 +79,42 @@ Not checked, and to confirm with a real account:
 - What `CLOSED` means for a return. The document lists the status without saying; the client reads it as ended without a refund.
 - Whether Shopee signs the request with which the Console checks the push address. The system refuses an unsigned push.
 - An order in `IN_CANCEL`, while the buyer's request to cancel is open, counts as paid: its eSIMs are bought, and refunded if Shopee cancels it.
+
+### Lazada
+
+The client is written from Lazada Open Platform's documents, read on open.lazada.com in December 2026. `LAZADA_BASE_URL` and `LAZADA_AUTH_URL` point at the fake Lazada that `npm run fake-server` starts; with the real `https://api.lazada.com.my/rest` and `https://auth.lazada.com`, the App's key and secret, and `PUBLIC_URL/webhooks/lazada` as the push address in the App Console, it is the same code.
+
+A shop is connected as on Shopee: **Authorize…** on the to-do list, log in as its seller at Lazada (the fake shows its seller), and back. Lazada names the shop only in the tokens it gives, so a shop authorized as another Lazada shop is refused, and those tokens are not kept. In the fake, a buyer can then order:
+
+```sh
+curl -X POST http://127.0.0.1:3400/fake/orders -H "content-type: application/json" \
+  -d '{"seller_id":"200001","sku":"LZ1-CN-DAY-1GB-03D","quantity":1}'
+```
+
+| | How |
+|---|---|
+| Orders | A push (message type 0 for an order, 10 for a reverse order) says that an order changed: it is stored and answered with 200 at once, as Lazada wants within 500 ms, and the order is read in the background. Every 10 minutes `GetOrders` by update time and `GetReverseOrdersForSeller` by modified time list what changed meanwhile. Either way `GetOrder` and `GetOrderItems` read it afresh. Lazada lists one order item for each unit bought, so each line is one card. |
+| Refunds | `GetReverseOrdersForSeller` of the order. Each reverse order line is one refund, of one card. `CANCEL_SUCCESS`, `REFUND_PENDING`, `REFUND_SUCCESS` and the like refund the buyer; `REQUEST_REJECT`, `REFUND_REJECTED`, `RTM_CANCELED` and the like end the request without a refund; an item whose status is `returned` or `canceled` is refunded whatever its line says. An item cancelled without a reverse order is a refund too: Lazada makes none for a cancellation before shipping. |
+| Money | `QueryTransactionDetails` of the order, less than 180 days at a time. Every transaction is a row of the ledger, kept by its `transaction_number`. |
+| Prices and stock | `UpdatePriceQuantity`, at most 50 SKUs a call; Lazada sets no limit on a product's price range, so a listing sent in two calls breaks none. The seller creates each listing in Seller Center as one product, with our SKUs as its seller SKUs; `GetProducts` finds them, and their ids are kept. |
+| Chat and shipping | Stubs, as agreed: they log ids only. |
+| Signatures | HMAC-SHA256 with the app secret: of the API path and every parameter's name and value, sorted, in upper-case hex, which gives the result of Lazada's own example; of the app key and the raw body for a push, which is checked before anything else. |
+| Tokens | Kept and refreshed by the same code as Shopee's: encrypted, refreshed 5 minutes before the access token ends, under a lock on the shop's credential row. A refresh does not extend the refresh token (50 days in Lazada's example), so when it ends the seller must authorize us again: the shop is on the to-do list 7 days before. |
+
+Answers to the open questions of the design:
+
+- **Endpoint and field names** are as above, checked against the documents.
+- **Does Lazada return one order row per unit?** Yes. `GetOrderItems` has no quantity: each unit is an order item with its own id, status and price, and Lazada cancels and refunds by order item.
+- **What marks a Lazada order as fully settled?** Lazada has no such mark. The system takes an order as settled once every item is in a final status (`delivered`, `canceled`, `returned`, `failed` or `lost`) and every transaction of it has been paid out (`paid_status`), or once every item was cancelled. Like Shopee's, its money is read again for 30 days after a refund. An eSIM order reaches `delivered` only once the system tells Lazada it is delivered (`DeliverDigital`), which is a stub here like marking it shipped: until that is written, a real order is never taken as settled, and its profit stays estimated.
+
+Not checked, and to confirm with a real account:
+
+- The statuses `GetReverseOrdersForSeller` gives. Its documents name `REQUEST_INITIATE`, `REQUEST_REJECT`, `REQUEST_CANCEL` and `CANCEL_SUCCESS`, and the push documents others (`RTM_INIT`, `REFUND_SUCCESS` and so on); the client knows both. A return to the seller has no status for its refund, so the item's `returned` says it.
+- `paid_status`: documented as Yes or No, with "Not paid" in the example. "Yes" and "Paid" count as paid out.
+- `GetReverseOrdersForSeller`'s largest page: not documented, so the client asks for its default of 10.
+- The error `UpdatePriceQuantity` gives for a product the seller deleted: not documented. After any refusal the client finds the product again by SKU before the next try.
+- `payment_time`, "in milliseconds local time": read as a moment. Without one, an order past `unpaid` counts as paid when it was placed.
+- Sellers who authorize through a subscription in Lazada's Service Market: Lazada says their refresh token cannot be used, and their access token lasts as long as the subscription. Their refresh is refused, and the shop shows as needing authorization.
 
 ### The admin pages
 
@@ -174,6 +210,7 @@ The tests need the first three steps above. They run the real system on a real P
 | **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer |
 | **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
 | **Shopee** | From Shopee's own pushes and answers, through the real client against the fake Shopee: authorization, tokens refreshed once between two processes, orders, the three kinds of refund, cancellation, settlement, prices and stock |
+| **Lazada** | The same from Lazada's: authorization, tokens, a line for each unit, the three kinds of reverse order, cancellation before shipping, settlement paid out in parts, prices and stock, and the signature of Lazada's own example |
 | **Refunds** | Every state of a card, refund against purchase and delivery, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
 | **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
 | **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock |
@@ -300,7 +337,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
 | `admin-ui/` | The admin pages, in React |
 | `demo/` | `npm run demo` |
-| `fake-server/` | The fake eSIM provider, and the fake Shopee |
+| `fake-server/` | The fake eSIM provider, Shopee and Lazada |
 | `prisma/` | Database schema, migrations, seed |
 | `src/` | The system |
 | `test/` | Tests |

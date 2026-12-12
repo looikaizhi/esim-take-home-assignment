@@ -9,7 +9,8 @@ import { Database } from '../../shared/database.js';
 import { parseMoney } from '../../shared/money.js';
 import type { DeliverableCard, MarketplaceAdapter, VariationPrice } from '../marketplace.js';
 import { ShopeeApi, ShopeeRefused, ShopeeUnreachable, TOKEN_REFUSED } from './shopee-api.js';
-import { ShopeeTokens, ShopNeedsAuthorization } from './shopee-tokens.js';
+import { ShopNeedsAuthorization } from '../shop-tokens.js';
+import { ShopeeTokens } from './shopee-tokens.js';
 
 const DAY_S = 24 * 60 * 60;
 /** Shopee lists orders and returns at most 15 days at a time. */

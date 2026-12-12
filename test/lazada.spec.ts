@@ -1,0 +1,498 @@
+import { createHmac } from 'node:crypto';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FakeLazada, LazadaTransaction } from '../fake-server/fake-lazada.js';
+import type { TodoEntry } from '../src/admin/api.js';
+import { lazadaSign } from '../src/channels/lazada/lazada-api.js';
+import { PricePublishJob } from '../src/pricing/price-publish-job.js';
+import { Secrets } from '../src/shared/secrets.js';
+import { logIn } from './support/admin.js';
+import { lazadaAppKey, lazadaAppSecret } from './support/app.js';
+import { china, seedChina } from './support/catalogue.js';
+import { useTestDatabase } from './support/database.js';
+import { FakeProvider } from './support/fake-provider.js';
+import { cardsOf, MINUTE } from './support/flow.js';
+import { assertInvariants } from './support/invariants.js';
+import { fakeLazada, LZ1, malaysianDay, startWithLazada, type LazadaApp } from './support/lazada.js';
+
+const db = useTestDatabase();
+let provider: FakeProvider;
+let lazada: FakeLazada;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+beforeEach(async () => {
+  provider = new FakeProvider();
+  await seedChina(db);
+  lazada = await fakeLazada(db);
+});
+afterEach(() => assertInvariants(db, provider));
+
+async function connected() {
+  const app = await startWithLazada(db, provider, lazada);
+  await app.authorize();
+  return app;
+}
+const now = (app: LazadaApp) => app.clock.now().getTime();
+/** A buyer orders, and Lazada pushes it to us. */
+async function ordered(app: LazadaApp, orderId: string, lines: { sku: string; quantity: number; price?: number }[]) {
+  lazada.placeOrder(LZ1, { order_id: orderId, time: now(app), lines });
+  expect(await lazada.push(LZ1, orderId)).toBe(200);
+  await app.marketplaceEvents();
+}
+/** Something changes in Lazada a minute later, and Lazada pushes it: a trade order message, or a reverse order one. */
+async function changes(app: LazadaApp, orderId: string, change: () => void, messageType = 0) {
+  app.clock.advance(MINUTE);
+  change();
+  await lazada.push(LZ1, orderId, messageType);
+  await app.marketplaceEvents();
+}
+async function bringEsims(app: LazadaApp) {
+  await app.purchases();
+  for (const key of provider.sales.keys()) await app.notify(provider.issuedWebhook(key));
+  await app.deliveries();
+}
+const statuses = async () => (await cardsOf(db)).map((c) => c.status);
+/** Logged in afresh: these tests move the clock past the 12 hours a session lasts. */
+const todo = async (app: LazadaApp): Promise<TodoEntry[]> => (await (await logIn(app.app)).get('todo').expect(200)).body;
+const orderOf = (externalOrderId: string) => db.order.findFirstOrThrow({ where: { externalOrderId, shop: { code: 'LZ1' } }, include: { items: true } });
+/** Lazada's id of the order's n-th order item. */
+const lineOf = (orderId: string, n = 0) => lazada.sellers.get(LZ1)!.orders.get(orderId)!.items[n]!.order_item_id;
+
+describe("Lazada's request signature", () => {
+  it("is the one in Lazada's own example", () => {
+    const params = { access_token: 'test', app_key: '123456', order_id: '1234', sign_method: 'sha256', timestamp: '1517820392000' };
+    expect(lazadaSign('helloworld', '/order/get', params)).toBe('4190D32361CFB9581350222F345CB77F3B19F0E31D162316848A2C1FFD5FAB4A');
+  });
+});
+
+describe('connecting a Lazada shop', () => {
+  it("goes through Lazada's authorization, and keeps the shop's tokens encrypted", async () => {
+    const app = await startWithLazada(db, provider, lazada);
+    expect((await todo(app)).map((e) => [e.title, e.detail])).toEqual([
+      ['A Lazada shop needs authorization', 'Lazada MY shop: no order is read, and no price sent, until its seller authorizes us'],
+    ]);
+
+    expect(await app.authorize()).toMatchObject({ status: 302, location: '/admin/#/todo' });
+
+    const shop = await db.shop.findUniqueOrThrow({ where: { code: 'LZ1' }, include: { credential: true } });
+    const credential = shop.credential!;
+    const token = app.app.get(Secrets).decrypt(credential.accessTokenEnc, credential.keyVersion);
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+    expect(JSON.stringify(credential)).not.toContain(token);
+    expect([shop.externalShopId, credential.status]).toEqual([LZ1, 'ACTIVE']);
+    expect(credential.accessExpiresAt).toEqual(new Date(now(app) + 10 * DAY));
+    // The refresh token lasts 50 days, and a refresh does not extend it: then the seller authorizes us again.
+    expect(credential.authExpiresAt).toEqual(credential.refreshExpiresAt);
+    expect(credential.refreshExpiresAt.getTime() - now(app)).toBeGreaterThan(50 * DAY - MINUTE);
+    expect(await todo(app)).toEqual([]);
+  });
+
+  it('refuses a link that is not ours, and another Lazada shop than the one it is', async () => {
+    const app = await startWithLazada(db, provider, lazada);
+    const forged = await request(app.app.getHttpServer()).get(`/admin/lazada/authorized?code=${lazada.authorize(LZ1)}&state=${(await app.shop('LZ1')).id}.9999999999999.x`);
+    expect([forged.status, forged.text]).toEqual([400, expect.stringContaining('not ours')]);
+
+    await app.authorize();
+    lazada.addSeller('200002', 'Someone else');
+    const other = await app.authorize('200002');
+
+    expect([other.status, other.text]).toEqual([400, expect.stringContaining('Lazada MY shop is another Lazada shop')]);
+    expect((await app.shop('LZ1')).externalShopId).toBe(LZ1);
+  });
+
+  it('refreshes a token before it ends, and when Lazada refuses it', async () => {
+    const app = await connected();
+    await app.polls();
+    expect(lazada.stats.refreshes).toBe(0);
+
+    app.clock.advance(10 * DAY - 4 * MINUTE); // less than 5 minutes left
+    await app.polls();
+    expect(lazada.stats.refreshes).toBe(1);
+    lazada.refuseAccessTokens();
+    app.clock.advance(10 * MINUTE);
+    await app.polls();
+
+    expect(lazada.stats.refreshes).toBe(2);
+    expect((await app.shop('LZ1')).lastPolledAt).toEqual(app.clock.now());
+  });
+
+  it('needs authorization again when Lazada refuses the refresh token, and stops calling meanwhile', async () => {
+    const app = await connected();
+    lazada.refuseRefreshTokens();
+    app.clock.advance(10 * DAY);
+
+    await app.polls();
+    const callsSince = lazada.stats.calls.length;
+    app.clock.advance(HOUR);
+    await app.polls();
+
+    expect(lazada.stats.calls.length).toBe(callsSince);
+    expect((await db.shopCredential.findFirstOrThrow()).status).toBe('NEEDS_REAUTH');
+    expect((await todo(app)).map((e) => [e.urgency, e.title])).toEqual([['buyer', 'A Lazada shop needs authorization']]);
+    await app.authorize();
+    expect(await todo(app)).toEqual([]);
+  });
+
+  it('stays connected when Lazada is down while it refreshes, and refreshes once it is back', async () => {
+    const app = await connected();
+    lazada.failRefreshes(1);
+    app.clock.advance(10 * DAY);
+
+    await app.polls();
+    expect((await db.shopCredential.findFirstOrThrow()).status).toBe('ACTIVE');
+    app.clock.advance(MINUTE);
+    await app.polls();
+
+    expect((await app.shop('LZ1')).lastPolledAt).toEqual(app.clock.now());
+  });
+
+  it('is on the to-do list 7 days before its refresh token ends', async () => {
+    const app = await connected();
+    app.clock.advance(42 * DAY);
+    await app.polls();
+    expect(await todo(app)).toEqual([]);
+
+    app.clock.advance(DAY + HOUR);
+    await app.polls();
+
+    expect((await todo(app)).map((e) => [e.urgency, e.title, e.action])).toEqual([
+      ['other', 'Lazada authorization ends soon', { kind: 'authorize-shop', shopId: (await app.shop('LZ1')).id }],
+    ]);
+  });
+});
+
+describe('a Lazada order', () => {
+  it('comes with a signed push, answered with 200 at once and read afterwards; each unit is a line', async () => {
+    const app = await connected();
+    lazada.placeOrder(LZ1, {
+      order_id: '400100200300',
+      time: now(app),
+      lines: [
+        { sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 },
+        { sku: 'LZ1-CN-DAY-1GB-04D', quantity: 1, price: 17.28 },
+      ],
+    });
+    const forged = await fetch(lazada.options.callbackUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'f'.repeat(64) },
+      body: JSON.stringify({ seller_id: LZ1, message_type: 0, data: { trade_order_id: '400100200300' } }),
+    });
+    expect(forged.status).toBe(401);
+    expect(await db.inboundEvent.count()).toBe(0);
+
+    const body = JSON.stringify({ seller_id: LZ1, message_type: 0, data: { order_status: 'pending', trade_order_id: '400100200300' }, timestamp: 1, site: 'lazada_my' });
+    const signature = createHmac('sha256', lazadaAppSecret).update(lazadaAppKey + body).digest('hex');
+    const answer = await fetch(lazada.options.callbackUrl, { method: 'POST', headers: { 'content-type': 'application/json', authorization: signature }, body });
+
+    expect([answer.status, await answer.text()]).toEqual([200, '']);
+    expect([await db.inboundEvent.count(), lazada.stats.calls.filter((c) => c.path.startsWith('/order'))]).toEqual([1, []]);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    const order = await orderOf('400100200300');
+    expect(order).toMatchObject({ channelStatus: 'pending', buyerRegion: 'Selangor', paidAt: app.clock.now(), placedAt: app.clock.now() });
+    expect(order.buyerPaidMyr!.toFixed(2)).toBe('47.04');
+    expect(order.items.map((i) => [i.sellerSku, i.quantity, i.unitPriceMyr.toFixed(2)]).sort()).toEqual([
+      ['LZ1-CN-DAY-1GB-03D', 1, '14.88'],
+      ['LZ1-CN-DAY-1GB-03D', 1, '14.88'],
+      ['LZ1-CN-DAY-1GB-04D', 1, '17.28'],
+    ]);
+    expect(provider.calls.map((c) => c.productCode).sort()).toEqual([china.dayPass1Gb3Days, china.dayPass1Gb3Days, china.dayPass1Gb4Days].sort());
+    expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED', 'DELIVERED']);
+  });
+
+  it("answers, and ignores, a push of a seller that is not ours or of a message it does not use", async () => {
+    await connected();
+    const send = (message: object) => {
+      const body = JSON.stringify(message);
+      const authorization = createHmac('sha256', lazadaAppSecret).update(lazadaAppKey + body).digest('hex');
+      return fetch(lazada.options.callbackUrl, { method: 'POST', headers: { 'content-type': 'application/json', authorization }, body });
+    };
+
+    expect((await send({ seller_id: '999', message_type: 0, data: { trade_order_id: '1' } })).status).toBe(200);
+    expect((await send({ seller_id: 'null', message_type: 8, data: { app_key: lazadaAppKey, auth_expiry_time: 1, seller_id: LZ1 } })).status).toBe(200);
+
+    expect(await db.inboundEvent.count()).toBe(0);
+  });
+
+  it('is found by polling, and so is one whose only change is a reverse order', async () => {
+    const app = await connected();
+    lazada.placeOrder(LZ1, { order_id: '400100200300', time: now(app) - MINUTE, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1 }] });
+    await app.polls();
+    expect(await db.order.count()).toBe(1);
+    await bringEsims(app);
+
+    app.clock.advance(20 * MINUTE);
+    lazada.putReverse(LZ1, {
+      reverse_order_id: 'RV1',
+      trade_order_id: '400100200300',
+      request_type: 'ONLY_REFUND',
+      time: now(app),
+      lines: [{ reverse_order_line_id: 'RL1', trade_order_line_id: lineOf('400100200300'), reverse_status: 'REFUND_INIT', refund_amount: 1488 }],
+    });
+    await app.polls();
+
+    expect((await db.refundCase.findMany()).map((r) => [r.externalRefundId, r.status, r.reason, r.buyerRefundMyr?.toFixed(2)])).toEqual([
+      ['RL1', 'REQUESTED', 'Change of mind', '14.88'],
+    ]);
+  });
+
+  it('is cancelled before shipping, without a reverse order: every card is refunded, and Lazada pays nothing', async () => {
+    const app = await connected();
+    await ordered(app, '400100200300', [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await app.purchases();
+    await changes(app, '400100200300', () => lazada.updateItems(LZ1, '400100200300', now(app), 'canceled'));
+    for (const key of provider.sales.keys()) await app.notify(provider.issuedWebhook(key));
+    await app.settlements();
+
+    const order = await orderOf('400100200300');
+    expect([order.cancelledAt, order.settledAt, order.channelStatus]).toEqual([app.clock.now(), app.clock.now(), 'canceled']);
+    expect(await statuses()).toEqual(['REFUNDED', 'REFUNDED']);
+    // Bought before the cancellation: 2 x 2.48 x 4.00 lost, until the provider gives it back.
+    expect(provider.calls).toHaveLength(2);
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92', 'eSIM cost -9.92']);
+    expect((await app.profits.of(order.id))!.profitMyr).toBe('-19.84');
+  });
+});
+
+describe('Lazada refunds and money', () => {
+  const ORDER = '400100200300';
+  /** A reverse order of one line, for the order's first order item unless said. */
+  const reverse = (app: LazadaApp, requestType: string, status: string, cents: number, item = 0) =>
+    lazada.putReverse(LZ1, {
+      reverse_order_id: 'RV1',
+      trade_order_id: ORDER,
+      request_type: requestType,
+      time: now(app),
+      lines: [{ reverse_order_line_id: 'RL1', trade_order_line_id: lineOf(ORDER, item), reverse_status: status, refund_amount: cents }],
+    });
+  let transactionNo = 0;
+  const transaction = (app: LazadaApp, fee_name: string, amount: string, paid_status: LazadaTransaction['paid_status'] = 'Paid') =>
+    lazada.putTransaction(LZ1, ORDER, { transaction_number: `MY1A2B3C-${++transactionNo}`, amount, fee_name, transaction_type: fee_name, paid_status, transaction_date: malaysianDay(app.clock.now()) });
+  /** Lazada's transactions of a sale of RM 14.88, with its 8% commission, and their reversal. */
+  const saleAndReversal = (app: LazadaApp) => {
+    transaction(app, 'Item Price Credit', '14.88');
+    transaction(app, 'Commission', '-1.19');
+    transaction(app, 'Reversal Item Price', '-14.88');
+    transaction(app, 'Reversal Commission', '1.19');
+  };
+  async function settlements(app: LazadaApp) {
+    app.clock.advance(DAY);
+    await app.settlements();
+  }
+  const ledger = async () =>
+    (await db.financeEntry.findMany()).map((e) => `${e.label} ${e.currency} ${e.amount.toFixed(2)} = ${e.amountMyr.toFixed(2)}`).sort((a, b) => a.localeCompare(b));
+  const profit = async (app: LazadaApp) => {
+    const p = (await app.profits.of((await orderOf(ORDER)).id))!;
+    return [p.profitMyr, p.estimated ? 'estimated' : 'settled'];
+  };
+  const cost = 'eSIM cost USD -2.48 = -9.92';
+  const withReversal = (providerRefund: string) => [
+    'Commission MYR -1.19 = -1.19',
+    cost,
+    'Item Price Credit MYR 14.88 = 14.88',
+    providerRefund,
+    'Reversal Commission MYR 1.19 = 1.19',
+    'Reversal Item Price MYR -14.88 = -14.88',
+  ];
+
+  it('refunded before use, without a return, the provider returns all: 0.00', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await bringEsims(app);
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10);
+    expect(await statuses()).toEqual(['DELIVERED']);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488), 10);
+    expect(await statuses()).toEqual(['REFUNDED']);
+    await app.providerRefunds.record((await db.refundItem.findFirstOrThrow()).id, '2.48');
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'returned'));
+    saleAndReversal(app);
+    await settlements(app);
+
+    expect(await ledger()).toEqual(withReversal('Provider Refund USD 2.48 = 9.92'));
+    expect(await profit(app)).toEqual(['0.00', 'settled']);
+  });
+
+  it('returned after use, the provider returns USD 1.00: -5.92', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await bringEsims(app);
+    await app.notify(provider.orderStatusWebhook(provider.calls[0]!.idempotencyKey, 'INUSE', '2026-01-15T05:00:00Z'));
+
+    await changes(app, ORDER, () => reverse(app, 'RETURN', 'RTM_INIT', 1488), 10);
+    expect(await statuses()).toEqual(['DELIVERED']);
+    // The seller has the item back, and refunds: a return to the seller says so in the item's status.
+    await changes(app, ORDER, () => {
+      reverse(app, 'RETURN', 'RTM_RECEIVE_ITEM', 1488);
+      lazada.updateItems(LZ1, ORDER, now(app), 'returned');
+    });
+    expect(await statuses()).toEqual(['REFUNDED']);
+    await app.providerRefunds.record((await db.refundItem.findFirstOrThrow()).id, '1.00');
+    saleAndReversal(app);
+    await settlements(app);
+
+    expect(await ledger()).toEqual(withReversal('Provider Refund USD 1.00 = 4.00'));
+    expect(await profit(app)).toEqual(['-5.92', 'settled']);
+  });
+
+  it('1 of 3 cancelled at the buyer’s request, the provider returns all for it: 7.54', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 3, price: 14.88 }]);
+    await bringEsims(app);
+
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_INIT', 1488, 1), 10);
+    await changes(app, ORDER, () => {
+      reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 1);
+      lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 1)]);
+    });
+    expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED', 'DELIVERED']); // which card is for an admin to say
+    const refund = await db.refundCase.findFirstOrThrow();
+    expect([refund.externalRefundId, refund.status]).toEqual(['RL1', 'APPROVED']);
+    await app.admin.post(`refunds/${refund.id}/confirm`, { cards: [(await cardsOf(db))[1]!.id] }).expect(204);
+    await app.providerRefunds.record((await db.refundItem.findFirstOrThrow({ where: { activeUnitId: { not: null } } })).id, '2.48');
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'delivered', [lineOf(ORDER, 0), lineOf(ORDER, 2)]));
+    for (let i = 0; i < 2; i++) {
+      transaction(app, 'Item Price Credit', '14.88');
+      transaction(app, 'Commission', '-1.19');
+    }
+    await settlements(app);
+
+    expect(await statuses()).toEqual(['DELIVERED', 'REFUNDED', 'DELIVERED']);
+    expect(await db.refundCase.count()).toBe(1); // the cancelled item has its reverse order: nothing more
+    expect(provider.calls).toHaveLength(3);
+    expect(await ledger()).toEqual([
+      'Commission MYR -1.19 = -1.19',
+      'Commission MYR -1.19 = -1.19',
+      cost,
+      cost,
+      cost,
+      'Item Price Credit MYR 14.88 = 14.88',
+      'Item Price Credit MYR 14.88 = 14.88',
+      'Provider Refund USD 2.48 = 9.92',
+    ]);
+    expect(await profit(app)).toEqual(['7.54', 'settled']); // 2 x (14.88 - 1.19) - 3 x 9.92 + 9.92
+  });
+
+  it('rejected, lets the card go on', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10);
+    await bringEsims(app);
+    expect(await statuses()).toEqual(['QUEUED']);
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_REJECTED', 1488), 10);
+    await bringEsims(app);
+
+    expect(await statuses()).toEqual(['DELIVERED']);
+    expect((await db.refundCase.findFirstOrThrow()).status).toBe('REJECTED');
+    expect(provider.calls).toHaveLength(1);
+    expect(await ledger()).toEqual([cost]);
+  });
+
+  it('withdrawn and asked again, refunds the one card once', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await bringEsims(app);
+    await changes(app, ORDER, () => reverse(app, 'RETURN', 'RTM_CANCELED', 1488), 10);
+
+    // The buyer asks again, in a reverse order of its own, and this time the seller has the item back.
+    await changes(app, ORDER, () => {
+      lazada.putReverse(LZ1, {
+        reverse_order_id: 'RV2',
+        trade_order_id: ORDER,
+        request_type: 'RETURN',
+        time: now(app),
+        lines: [{ reverse_order_line_id: 'RL2', trade_order_line_id: lineOf(ORDER), reverse_status: 'RTM_RECEIVE_ITEM', refund_amount: 1488 }],
+      });
+      lazada.updateItems(LZ1, ORDER, now(app), 'returned');
+    });
+
+    expect((await db.refundCase.findMany({ orderBy: { externalRefundId: 'asc' } })).map((r) => [r.externalRefundId, r.status])).toEqual([
+      ['RL1', 'REJECTED'],
+      ['RL2', 'APPROVED'],
+    ]);
+    expect(await statuses()).toEqual(['REFUNDED']);
+    expect((await orderOf(ORDER)).reviewNote).toBeNull();
+  });
+
+  it('is estimated until Lazada has paid out every transaction, which come in parts', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await bringEsims(app);
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'delivered'));
+
+    transaction(app, 'Item Price Credit', '14.88', 'Not paid');
+    await settlements(app);
+    expect(await profit(app)).toEqual(['3.77', 'estimated']); // the transactions do not count yet: 14.88 x 0.92 - 9.92
+    transaction(app, 'Commission', '-1.19', 'Not paid');
+    transaction(app, 'Payment Fee', '-0.30', 'Not paid');
+    await settlements(app);
+    expect(await profit(app)).toEqual(['3.77', 'estimated']);
+
+    for (const row of lazada.sellers.get(LZ1)!.transactions.get(ORDER)!) lazada.putTransaction(LZ1, ORDER, { ...row, paid_status: 'Paid' });
+    await settlements(app);
+
+    expect(await ledger()).toEqual(['Commission MYR -1.19 = -1.19', cost, 'Item Price Credit MYR 14.88 = 14.88', 'Payment Fee MYR -0.30 = -0.30']);
+    expect(await profit(app)).toEqual(['3.47', 'settled']); // 14.88 - 1.19 - 0.30 - 9.92
+  });
+});
+
+describe('Lazada prices and stock', () => {
+  const skusOf = (sku: string) => [...lazada.sellers.get(LZ1)!.products.values()].find((p) => p.skus.some((s) => s.SellerSku === sku))?.skus.map((s) => [s.SellerSku, s.price, s.quantity]);
+  const publish = async (app: LazadaApp) => {
+    app.clock.advance(MINUTE);
+    await app.app.get(PricePublishJob).runOnce();
+  };
+  const variation = () => db.listingVariation.findUniqueOrThrow({ where: { sku: 'LZ1-CN-DAY-1GB-03D' }, include: { listing: true } });
+
+  it('are published to the product the seller created, found by its SKUs', async () => {
+    const app = await connected();
+    await publish(app);
+    expect(skusOf('LZ1-CN-DAY-1GB-03D')).toEqual([
+      ['LZ1-CN-DAY-1GB-03D', 14.88, null],
+      ['LZ1-CN-DAY-1GB-04D', 17.28, null],
+    ]);
+    const before = await variation();
+    expect([before.listing.externalItemId, before.externalSkuId]).toEqual([expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/)]);
+
+    await app.admin.post(`variations/${before.id}/price`, { priceMyr: '16.00' }).expect(204);
+    await db.providerProduct.update({ where: { productCode: china.dayPass1Gb3Days }, data: { active: false } });
+    await publish(app);
+
+    expect(skusOf('LZ1-CN-DAY-1GB-03D')).toEqual([
+      ['LZ1-CN-DAY-1GB-03D', 16, 0],
+      ['LZ1-CN-DAY-1GB-04D', 17.28, null],
+    ]);
+  });
+
+  it('find the product again when the seller has created it anew', async () => {
+    const app = await connected();
+    await publish(app);
+    const products = lazada.sellers.get(LZ1)!.products;
+    const [oldId, old] = [...products].find(([, p]) => p.skus.some((s) => s.SellerSku === 'LZ1-CN-DAY-1GB-03D'))!;
+    products.delete(oldId);
+    lazada.addProduct(LZ1, old.skus.map((s) => s.SellerSku));
+    const { id } = await variation();
+
+    await app.admin.post(`variations/${id}/price`, { priceMyr: '16.00' }).expect(204); // refused: the product is gone
+    expect((await variation()).pushError).toMatch(/^Price: Lazada refused: 501/);
+    await publish(app);
+
+    expect(skusOf('LZ1-CN-DAY-1GB-03D')).toEqual([
+      ['LZ1-CN-DAY-1GB-03D', 16, null],
+      ['LZ1-CN-DAY-1GB-04D', 17.28, null],
+    ]);
+    expect((await variation()).pushError).toBeNull();
+  });
+
+  it('say so when the seller has not created the product in Lazada', async () => {
+    const app = await connected();
+    for (const product of lazada.sellers.get(LZ1)!.products.values()) for (const sku of product.skus) sku.SellerSku = `OTHER-${sku.SellerSku}`;
+    await publish(app);
+
+    const { pushError, listing } = await variation();
+    expect(pushError).toBe(`Price: Lazada has no product with the SKUs of listing ${listing.code}: create it in Seller Center`);
+  });
+});
