@@ -32,9 +32,11 @@ export class PurchaseJob implements BackgroundJob, OnModuleInit {
     this.loop.add(this);
   }
 
-  async runOnce(): Promise<void> {
+  async runOnce(unitIds?: string[]): Promise<void> {
     const due = await this.database.providerOrder.findMany({
       where: {
+        // Interactive runs advance only the selected checkout, never another order's retry.
+        ...(unitIds && { esimUnitId: { in: unitIds } }),
         status: { in: ['PENDING', 'SUBMITTED'] },
         nextRunAt: { lte: this.clock.now() },
         // One not sent yet waits while its card has a refund; rejected, it is due again by itself.

@@ -32,6 +32,11 @@ export interface FakeProviderOptions {
   beforeLookupReply?: (channelOrderNo: string) => Promise<void>;
   /** How long a late answer takes. */
   lateAfterMs?: number;
+  /** Optional local simulator hooks. Raw webhook bodies stay in the fake process. */
+  nextBehaviour?: (request: FakeProvider['createCalls'][number]) => Misbehaviour | undefined;
+  onCreateAnswer?: (key: string, answer: object, delay?: number) => void;
+  onDelivery?: (raw: string, status: number | null, acknowledged: boolean) => void;
+  onLookup?: (channelOrderNo: string) => void;
 }
 
 export interface FakeProvider {
@@ -39,7 +44,7 @@ export interface FakeProvider {
   readonly url: string;
   options: FakeProviderOptions;
   /** eSIMs sold, by idempotency key. */
-  readonly sales: Map<string, FakeSale>;
+  readonly sales: Map<string, FakeSale & { status: string }>;
   readonly createCalls: { idempotencyKey: string; channelOrderNo: string; productCode: string }[];
   readonly stats: { tokens: number; productPages: number };
   misbehave(...next: Misbehaviour[]): void;
@@ -51,6 +56,8 @@ export interface FakeProvider {
   failProductPage(pageNum: number): void;
   /** Changes an order's status and sends the order-status webhook. */
   setOrderStatus(iccid: string, status: string): Promise<void>;
+  install(sale: FakeSale): Promise<void>;
+  resend(sale: FakeSale, kind: 'success' | 'exact' | 'stale' | 'failure'): Promise<void>;
   /** Waits for every webhook sent or still to be sent. */
   settled(): Promise<void>;
   close(): Promise<void>;
@@ -78,6 +85,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
   const queue: Misbehaviour[] = [];
   const refuseNextWith4010 = new Set<string>();
   const pending = new Set<Promise<void>>();
+  const installed = new Set<string>();
   const timers = new Set<NodeJS.Timeout>();
   let token: string | null = null;
   let staleToken: { value: string; code: string } | null = null;
@@ -105,7 +113,9 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
           headers: { 'content-type': 'application/json' },
           body: raw,
         }).catch(() => null);
-        if ((await answer?.text().catch(() => null)) === '{"code":"0000","msg":"success"}') return;
+        const acknowledged = (await answer?.text().catch(() => null)) === '{"code":"0000","msg":"success"}';
+        options.onDelivery?.(raw, answer?.status ?? null, acknowledged);
+        if (acknowledged) return;
         await new Promise<void>((resolve) => later(500, resolve));
       }
     })();
@@ -132,11 +142,16 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     return sale;
   }
 
-  async function create(body: Record<string, string>, reply: (answer: object, afterMs?: number) => void) {
+  async function create(body: Record<string, string>, respond: (answer: object, afterMs?: number) => void) {
     const { idempotencyKey = '', channelOrderNo = '', productCode = '' } = body;
-    createCalls.push({ idempotencyKey, channelOrderNo, productCode });
+    const request = { idempotencyKey, channelOrderNo, productCode };
+    createCalls.push(request);
+    const reply = (result: object, delay?: number) => {
+      options.onCreateAnswer?.(idempotencyKey, result, delay);
+      respond(result, delay);
+    };
     if (refuseNextWith4010.delete(idempotencyKey)) return reply(refuse('4010'));
-    const misbehaviour = queue.shift();
+    const misbehaviour = queue.shift() ?? options.nextBehaviour?.(request);
     if (misbehaviour && typeof misbehaviour === 'object') {
       return 'reply' in misbehaviour ? reply(misbehaviour.reply) : reply({ httpStatus: misbehaviour.httpStatus });
     }
@@ -181,7 +196,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
       channelOrderNo: sale.channelOrderNo,
       productCode: sale.productCode,
       orderStatus: sale.status,
-      profileStatus: sale.status === 'NOTACTIVE' ? 'nodownload' : 'activated',
+      profileStatus: sale.status === 'NOTACTIVE' && !installed.has(sale.iccid) ? 'nodownload' : 'activated',
       latestActivationTime: '2026-03-16T04:00:03Z',
       qrCode: sale.lpa,
       cardInfo: { iccid: sale.iccid, imsi: `26003661512${sale.iccid.slice(-4)}`, msisdn: `83738${sale.iccid.slice(-4)}` },
@@ -239,6 +254,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
           (s) => s.channelOrderNo === body.channelOrderNo || s.orderNo === body.orderNo || s.iccid === body.iccid,
         );
         const snapshot = found.map(orderInfo);
+        for (const sale of found) options.onLookup?.(sale.channelOrderNo);
         if (options.beforeLookupReply) await options.beforeLookupReply(String(body.channelOrderNo));
         return reply(ok({ list: snapshot }));
       }
@@ -259,7 +275,8 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     const sale = [...sales.values()].find((s) => s.iccid === iccid);
     if (!sale) throw new Error(`The fake provider sold no eSIM ${iccid}`);
     sale.status = status;
-    await send(webhooks.orderStatus([sale], status, new Date().toISOString().replace(/\.\d+Z$/, 'Z'), options.secret));
+    // A lookup earlier in the same second must not make this change look stale.
+    await send(webhooks.orderStatus([sale], status, new Date().toISOString(), options.secret));
   }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -324,6 +341,15 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
       tokenDelayMs = ms;
     },
     setOrderStatus,
+    install(sale) {
+      installed.add(sale.iccid);
+      return send(webhooks.profile(sale, 'Enabled', new Date().toISOString(), options.secret));
+    },
+    resend(sale, kind) {
+      if (kind === 'failure') return send(webhooks.failed(sale.idempotencyKey, '5044', options.secret));
+      if (kind === 'stale') return send(webhooks.orderStatus([sale], 'NOTACTIVE', '2025-01-01T00:00:00Z', options.secret));
+      return send(webhooks.issued(sale, options.secret, kind === 'exact' ? undefined : new Date().toISOString()));
+    },
     async settled() {
       while (pending.size > 0) await Promise.all(pending);
     },
@@ -346,9 +372,9 @@ const REFUSALS: Record<string, Misbehaviour> = {
 };
 
 /** A misbehaviour as a person writes it: its name, a refusal's name, or { "httpStatus": 500 }. */
-function misbehaviourOf(value: unknown): Misbehaviour {
+export function misbehaviourOf(value: unknown): Misbehaviour {
   if (typeof value === 'string' && NAMED.includes(value as Misbehaviour)) return value as Misbehaviour;
-  if (typeof value === 'string' && value in REFUSALS) return REFUSALS[value]!;
+  if (typeof value === 'string' && Object.hasOwn(REFUSALS, value)) return REFUSALS[value]!;
   const status = (value as { httpStatus?: unknown } | null)?.httpStatus;
   if (Number.isInteger(status) && (status as number) >= 400 && (status as number) <= 599) return { httpStatus: status as number };
   throw new ByHandMistake(`Each of misbehave must be one of ${[...NAMED, ...Object.keys(REFUSALS)].join(', ')}, or { "httpStatus": 500 } (400 to 599)`);

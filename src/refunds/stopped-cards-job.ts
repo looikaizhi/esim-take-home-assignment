@@ -77,10 +77,11 @@ export class StoppedCardsJob implements BackgroundJob, OnModuleInit {
   }
 
   /** A refusal is tried again once a day, unless the provider can never do it. */
-  private async terminateInUse(daily: boolean): Promise<void> {
+  async terminateInUse(daily: boolean, unitIds?: string[]): Promise<void> {
     const cards = await this.database.esimUnit.findMany({
       where: {
         ...stopped,
+        ...(unitIds && { id: { in: unitIds } }),
         providerOrderStatus: IN_USE,
         OR: [{ terminateError: null }, ...(daily ? [{ terminateError: NOT_ALLOWED }] : [])],
       },

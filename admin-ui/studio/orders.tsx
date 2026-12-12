@@ -1,0 +1,462 @@
+import { QRCode } from 'antd';
+import { ArrowUpRight, CircleCheck, Repeat2, TriangleAlert } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { Detail, Unit } from '../../demo/studio/controller.js';
+import type { OrderPage, ShownCard } from '../../src/channels/website/order-page-api.js';
+import type { ReviewedCard } from '../../src/refunds/refunds.js';
+import { get } from '../src/client.js';
+import {
+  Choice,
+  CopyText,
+  Country,
+  Field,
+  MoneyInput,
+  Panel,
+  Tag,
+  short,
+  useStudio,
+  variation,
+  destinations,
+  type Plan,
+} from './common.js';
+import { Traces } from './provider.js';
+
+type Dialog = 'receipts' | 'audit' | 'ask' | 'review' | 'credit';
+function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void; u: Unit; o: Detail; p: Plan }) {
+  const { run } = useStudio(),
+    [amount, set] = useState(''),
+    [review, load] = useState<ReviewedCard>(),
+    [error, fail] = useState('');
+  useEffect(() => {
+    if (dialog === 'review' && u.refund)
+      void get<ReviewedCard[]>('refunds/' + u.refund.id + '/usage')
+        .then((rows) => load(rows.find((c) => c.cardId === u.id)))
+        .catch((e) => fail(e.message));
+  }, [dialog, u.id, u.refund?.id]);
+  if (dialog === 'receipts' || dialog === 'audit') {
+    const audit = dialog === 'audit',
+      events = o.receipts.filter((e) => !audit || u.keys.includes(e.key));
+    return (
+      <Panel wide title={audit ? 'Card ' + u.seq + ' activity' : 'Webhook receipts'} close={close}>
+        <div>
+          <h3>Website order {short(o.id)}</h3>
+          <p>{events.length} delivery attempts · Newest first</p>
+        </div>
+        {audit && (
+          <dl>
+            <Field name="Seller SKU">{variation(p)?.sku}</Field>
+            {u.attempt && (
+              <>
+                <Field name="Channel order">
+                  <CopyText text={u.attempt.channel} />
+                </Field>
+                <Field name="Idempotency key">
+                  <CopyText text={u.attempt.key} />
+                </Field>
+              </>
+            )}
+            {u.iccid && (
+              <Field name="ICCID">
+                <CopyText text={u.iccid} />
+              </Field>
+            )}
+            <Field name="Delivered">{u.delivery ?? 'Pending'}</Field>
+          </dl>
+        )}
+        {events.length ? <Traces events={events} /> : <p>No webhooks received for this selection.</p>}
+        <small>
+          Processed indicates the receiver handled that event. Check the order totals to see whether a new delivery or cost resulted.
+        </small>
+      </Panel>
+    );
+  }
+  const credit = dialog === 'credit',
+    ask = dialog === 'ask';
+  return (
+    <Panel title={credit ? 'Record provider credit' : ask ? 'Request a refund?' : 'Review refund'} close={close}>
+      <Country p={p} />
+      <div>
+        Card {u.seq} · RM {o.unit}
+      </div>
+      {u.iccid && <CopyText text={u.iccid} />}
+      {ask ? (
+        <>
+          <p>This code will be hidden during review. You can withdraw your request until it is decided.</p>
+          <button
+            className="btn primary"
+            onClick={async () => {
+              if (await run({ type: 'card', id: u.id, action: 'request' })) close();
+            }}
+          >
+            Confirm request
+          </button>
+        </>
+      ) : error ? (
+        <p role="alert">{error}</p>
+      ) : !credit && !review ? (
+        <p>Checking with the provider…</p>
+      ) : (
+        <form
+          className="stack"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const ok = credit
+              ? await run({ type: 'credit', id: u.id, amount })
+              : await run({ type: 'approve', id: u.id, refund: u.refund!.id, seen: review!.usage, amount: amount || undefined });
+            if (ok) close();
+          }}
+        >
+          {credit ? (
+            <p>Enter the credit agreed with the provider outside the system. Enter zero if no amount was returned.</p>
+          ) : (
+            <p>Usage · {review!.usage}. Approval permanently hides this code. A card in use will be submitted for termination.</p>
+          )}
+          {credit || !review?.defaultMyr ? (
+            <MoneyInput
+              title={credit ? 'Credit received (USD)' : 'Buyer refund (MYR)'}
+              value={amount}
+              max={Number(credit ? p.usd : o.unit)}
+              change={set}
+            />
+          ) : (
+            <b>Full refund · RM {review.defaultMyr}</b>
+          )}
+          <div className="row">
+            {!credit && (
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  if (await run({ type: 'card', action: 'reject', id: u.id })) close();
+                }}
+              >
+                Decline
+              </button>
+            )}
+            <button className="btn primary end">{credit ? 'Record credit' : 'Approve'}</button>
+          </div>
+        </form>
+      )}
+    </Panel>
+  );
+}
+
+function CardRow({ u, buyer, shown, show }: { u: Unit; buyer: boolean; shown?: ShownCard; show: (dialog: Dialog) => void }) {
+  const { run, locate } = useStudio();
+  const pending = u.refund?.status === 'REQUESTED',
+    approved = u.refund?.status === 'APPROVED',
+    failed = u.status === 'FAILED';
+  const ready = shown?.status === 'ready' && shown.lpa;
+  const action = (name: string, dialog: Dialog) => (
+    <button className="btn sm green" onClick={() => show(dialog)}>
+      {name}
+    </button>
+  );
+  const label = approved
+    ? 'Refunded'
+    : pending
+      ? 'Refund pending'
+      : failed
+        ? 'Failed'
+        : u.service === 'INUSE'
+          ? 'In use'
+          : u.service === 'USED'
+            ? 'Used'
+            : u.profile === 'Enabled'
+              ? 'Installed'
+              : u.delivery
+                ? 'Issued'
+                : 'Preparing';
+  return (
+    <div className="unit row">
+      {buyer && ready && <QRCode value={ready} size={92} bordered={false} />}
+      <div className="grow">
+        <div className="row wrap">
+          <h3>Card {u.seq}</h3>
+          <Tag color={approved ? '' : pending ? 'warn' : failed ? 'bad' : u.service === 'INUSE' ? 'green' : 'blue'}>{label}</Tag>
+        </div>
+        {u.iccid && (
+          <div className="row wrap top">
+            <CopyText text={u.iccid} />
+            {!buyer && (
+              <button className="link" onClick={() => locate(u.iccid!)}>
+                Provider <ArrowUpRight size={13} />
+              </button>
+            )}
+          </div>
+        )}
+        <span className="sub">
+          {pending
+            ? 'Code hidden during review'
+            : approved
+              ? 'Refunded RM ' + u.refund?.amount
+              : failed
+                ? buyer
+                  ? 'The shop is checking your order.'
+                  : 'Purchase failed · ' + (u.attempt?.error ?? 'Unknown')
+                : u.delivery
+                  ? buyer
+                    ? 'Demo QR · Test only'
+                    : 'Delivered'
+                  : 'Waiting for issue'}
+        </span>
+        {!buyer && approved && (
+          <span className="sub">
+            {u.refund?.credit ? 'Credit USD ' + u.refund.credit : 'Provider credit pending'}
+            {u.service === 'TERMINATION' ? ' · Service ended' : ''}
+          </span>
+        )}
+        {!buyer && u.terminationError && <p className="warning">{u.terminationError} · Manual follow-up needed</p>}
+      </div>
+      <div>
+        {buyer ? (
+          pending ? (
+            <button className="btn sm" onClick={() => void run({ type: 'card', action: 'withdraw', id: u.id })}>
+              Withdraw request
+            </button>
+          ) : (
+            !approved && action('Request refund', 'ask')
+          )
+        ) : pending ? (
+          action('Review refund', 'review')
+        ) : approved && !u.refund?.credit && u.iccid ? (
+          action('Record credit', 'credit')
+        ) : failed ? (
+          <button className="btn sm" onClick={() => void run({ type: 'card', action: 'retry', id: u.id })}>
+            Retry purchase
+          </button>
+        ) : !u.delivery && !approved && u.attempt?.due ? (
+          <button className="btn sm" onClick={() => void run({ type: 'card', action: 'advance', id: u.id })}>
+            Run scheduled step
+          </button>
+        ) : (
+          action('View activity', 'audit')
+        )}
+      </div>
+    </div>
+  );
+}
+function Profit({ o }: { o: Detail }) {
+  const profit = o.profit;
+  if (!profit) return null;
+  const sums = new Map<string, number>();
+  for (const line of [...profit.entries.filter((e) => e.counted), ...profit.estimates]) {
+    if (line.amountMyr !== null) sums.set(line.label, (sums.get(line.label) ?? 0) + Math.round(Number(line.amountMyr) * 100));
+  }
+  return (
+    <section className="surface padded stack">
+      <h2>Order profit</h2>
+      <dl>
+        {[...sums].map(([name, cents]) => (
+          <Field key={name} name={name}>
+            {cents < 0 ? '− ' : ''}RM {(Math.abs(cents) / 100).toFixed(2)}
+          </Field>
+        ))}
+      </dl>
+      <div className="spread">
+        <h3>{profit.estimated ? 'Estimated profit' : 'Profit'}</h3>
+        <h2>RM {profit.profitMyr}</h2>
+      </div>
+      <p className="small">
+        Website · Credits use the original purchase exchange rate. Enter the amount returned by the provider separately.
+      </p>
+      <a className="link" href={'/admin/#/orders/' + o.internal} target="_blank" rel="noreferrer">
+        Full order ledger <ArrowUpRight size={14} />
+      </a>
+    </section>
+  );
+}
+
+export function Orders() {
+  const { state, plans, page, order, select, revision, go, run } = useStudio(),
+    buyer = page === 'buyer';
+  const [view, set] = useState<{ detail: Detail; buyer?: OrderPage }>(),
+    [error, fail] = useState('');
+  const [panel, open] = useState<{ dialog: Dialog; unit: Unit }>();
+  useEffect(() => {
+    let valid = true;
+    fail('');
+    set(undefined);
+    open(undefined);
+    if (!order) return;
+    async function load() {
+      const detail = await get<Detail>('studio/orders/' + order);
+      let data: OrderPage | undefined;
+      if (buyer) {
+        const res = await fetch(detail.page, { headers: { accept: 'application/json' }, cache: 'no-store' });
+        if (!res.ok) throw Error('Buyer order is unavailable.');
+        data = (await res.json()) as OrderPage;
+      }
+      if (valid) set({ detail, buyer: data });
+    }
+    void load().catch((e) => {
+      if (valid) fail(e.message);
+    });
+    return () => {
+      valid = false;
+    };
+  }, [order, revision, buyer]);
+  if (!order)
+    return (
+      <section className="surface empty">
+        <h2>No orders in this run</h2>
+        <button className="btn green" onClick={() => go('shop')}>
+          Open Storefront
+        </button>
+      </section>
+    );
+  if (error) return <p role="alert">{error}</p>;
+  const o = view?.detail;
+  if (!o || o.id !== order) return <p>Loading order…</p>;
+  const forSku = (sku: string) => plans.find((p) => variation(p)?.sku === sku)!;
+  const sku = state.orders.find((x) => x.id === order)!.sku,
+    p = forSku(sku);
+  const n = o.cards.length,
+    issued = o.cards.filter((u) => u.iccid).length,
+    delivered = o.cards.filter((u) => u.delivery).length,
+    returned = o.cards.filter((u) => u.refund?.status === 'APPROVED').length,
+    pending = o.cards.filter((u) => u.refund?.status === 'REQUESTED').length;
+  const ok = issued === n && delivered === n && o.costs === n;
+  const available = view?.buyer?.cards.filter((c) => c.status === 'ready').length;
+  return (
+    <>
+      <div className="title spread wrap">
+        <h1>{buyer ? 'My eSIMs' : 'Orders'}</h1>
+        <div className="row wrap">
+          <Choice
+            title="Order"
+            value={order}
+            items={Object.fromEntries(state.orders.map((x) => [x.id, short(x.id) + ' · ' + destinations[forSku(x.sku).country]]))}
+            onPick={select}
+          />
+          {buyer ? (
+            <button className="btn" onClick={() => go('shop')}>
+              Shop plans
+            </button>
+          ) : (
+            <button className="btn" onClick={() => void run({ type: 'replay', order })}>
+              <Repeat2 size={16} />
+              Replay order
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="cols detail">
+        <div className="stack">
+          <section className="surface padded">
+            <div className="spread wrap">
+              <h2>Order {short(order)}</h2>
+              <Tag color={pending || !ok ? 'warn' : returned ? 'violet' : 'green'}>
+                {buyer
+                  ? available + ' of ' + n + ' available'
+                  : pending
+                    ? pending + ' awaiting review'
+                    : !ok
+                      ? 'Action needed'
+                      : returned === n
+                        ? 'Refunded'
+                        : returned
+                          ? 'Partially refunded'
+                          : 'Fulfilled'}
+              </Tag>
+            </div>
+            <div className="spread wrap top">
+              <Country p={p} />
+              <div className="right">
+                <b>RM {o.amount}</b>
+                <span className="sub">
+                  {n} × RM {o.unit}
+                </span>
+              </div>
+            </div>
+            {!buyer && (
+              <div className="sub top">
+                Website · {sku} · {o.submissions} order submission{o.submissions === 1 ? '' : 's'}
+              </div>
+            )}
+          </section>
+          {!buyer && (
+            <section className="surface padded">
+              <div className="spread wrap">
+                <h2>Fulfilment checks</h2>
+                <button className="link" onClick={() => open({ dialog: 'receipts', unit: o.cards[0]! })}>
+                  View receipts →
+                </button>
+              </div>
+              <div className="checks">
+                {[
+                  ['Create calls', o.calls],
+                  ['Issuance callbacks', o.receipts.filter((e) => e.eventType === 1).length],
+                  ['eSIMs issued', issued],
+                  ['Delivered units', delivered],
+                  ['Cost entries', o.costs],
+                ].map(([t, v]) => (
+                  <div key={t}>
+                    <b>{v}</b>
+                    <span>{t}</span>
+                  </div>
+                ))}
+              </div>
+              <div className={'row verdict ' + (!ok ? 'warn' : '')}>
+                {ok ? (
+                  <>
+                    <CircleCheck size={17} />
+                    All units delivered. One recorded cost per unit.
+                  </>
+                ) : (
+                  <>
+                    <TriangleAlert size={17} />
+                    Check the purchase history below.
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+          <div className="surface units">
+            {o.cards.map((u) => (
+              <CardRow
+                key={u.id}
+                u={u}
+                buyer={buyer}
+                shown={view?.buyer?.cards.find((c) => c.id === u.id)}
+                show={(dialog) => open({ dialog, unit: u })}
+              />
+            ))}
+          </div>
+        </div>
+        <aside className="stack">
+          {buyer ? (
+            <section className="surface padded stack">
+              <h2>Installation</h2>
+              <p>Each code belongs to one eSIM. Service starts on the first supported network connection.</p>
+              <p className="note">These codes come from the local provider and cannot activate real eSIMs.</p>
+              <p>Requesting a refund hides that code during review. Other cards remain available.</p>
+              <a className="link" href={o.page} target="_blank" rel="noreferrer">
+                Open buyer order page ↗
+              </a>
+            </section>
+          ) : (
+            <>
+              <Profit o={o} />
+              <section className="surface padded">
+                <h3>Purchase history</h3>
+                {o.cards.map((u) => (
+                  <button key={u.id} className="row hist pick" onClick={() => open({ dialog: 'audit', unit: u })}>
+                    <span className="grow">
+                      Card {u.seq} · {u.attempt?.status}
+                      <span className="sub">
+                        Attempt {u.attempt?.number} · {u.attempt?.channel}
+                      </span>
+                    </span>
+                    ›
+                  </button>
+                ))}
+              </section>
+            </>
+          )}
+        </aside>
+      </div>
+      {panel && <Details dialog={panel.dialog} u={panel.unit} o={o} p={p} close={() => open(undefined)} />}
+    </>
+  );
+}

@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "fake-server": "npm run build:server && node dist/fake-server/main.js",
-    "demo": "npm run build:server && node dist/demo/main.js"
+    "demo": "npm run build:server && node dist/demo/main.js",
+    "showcase": "npm run build && vite build admin-ui/studio --base=/studio/ --outDir=../../dist/studio --emptyOutDir --logLevel error && node dist/demo/studio/main.js"
   },
   "dependencies": {
     "@fontsource-variable/public-sans": "^5.3.1",
