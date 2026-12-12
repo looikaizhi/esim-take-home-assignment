@@ -13,3 +13,18 @@ export async function logIn(app: INestApplication<App>) {
     post: (path: string, body: object = {}) => api().post(`/admin/api/${path}`).set('cookie', cookie).send(body),
   };
 }
+
+/**
+ * Approves a website refund as the admin pages do: having looked at whether each card was used.
+ * Expects this status in answer.
+ */
+export async function approveRefund(
+  admin: Awaited<ReturnType<typeof logIn>>,
+  refundId: string,
+  status: number,
+  amounts: Record<string, string> = {},
+) {
+  const usage = (await admin.get(`refunds/${refundId}/usage`).expect(200)).body as { cardId: string; usage: string }[];
+  const seen = Object.fromEntries(usage.map((card) => [card.cardId, card.usage]));
+  return admin.post(`refunds/${refundId}/approve`, { amounts, seen }).expect(status);
+}

@@ -1,5 +1,5 @@
 import { Alert, App, Button, Card, Checkbox, Flex, Input, Popconfirm, QRCode, Result, Space, Spin, Tag, Typography } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderPage as Order, ShownCard, ShownRefund } from '../../../src/channels/website/order-page-api.js';
 
 /** The order is at this page's own address; asked for JSON, the server gives the order. */
@@ -27,11 +27,17 @@ export function OrderPage() {
   const [order, setOrder] = useState<Order>();
   const [problem, setProblem] = useState<'not found' | string>();
 
+  // Each look is numbered: an answer that comes after a later look was asked is older, and dropped.
+  const looks = useRef(0);
   const load = useCallback(async () => {
+    const look = ++looks.current;
     try {
-      setOrder(await call<Order>('GET', page));
+      const found = await call<Order>('GET', page);
+      if (look !== looks.current) return;
+      setOrder(found);
       setProblem(undefined);
     } catch (error) {
+      if (look !== looks.current) return;
       setProblem(error instanceof NotFound ? 'not found' : (error as Error).message);
     }
   }, []);
@@ -193,7 +199,7 @@ function CardView({ card, refund, choosing, picked, onPick, reload }: CardProps)
           )}
         </Flex>
       )}
-      {card.status === 'refunded' && <Typography.Text>This eSIM is refunded, and can no longer be used.</Typography.Text>}
+      {card.status === 'refunded' && <Typography.Text>This eSIM is refunded, and its code is hidden.</Typography.Text>}
       {choosing && (
         <Checkbox checked={picked} onChange={({ target }) => onPick(target.checked)} style={{ marginTop: 16 }}>
           Refund this eSIM

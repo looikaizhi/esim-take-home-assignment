@@ -67,6 +67,12 @@ export async function startFlow(provider: ProviderGateway, options: Omit<NonNull
     askRefund: (orderPage: string, body: object) => api().post(`${orderPage}/refunds`).send(body),
     withdrawRefund: (orderPage: string, refundId: string) => api().delete(`${orderPage}/refunds/${refundId}`),
     refunds: started.app.get(Refunds),
+    /** Approves a website refund as an admin does: having looked at whether each card was used. */
+    approveRefund: async (refundId: string, amounts: Record<string, string> = {}) => {
+      const refunds = started.app.get(Refunds);
+      const seen = Object.fromEntries((await refunds.review(refundId)).map((card) => [card.cardId, card.usage]));
+      return refunds.approve(refundId, { seen, amounts });
+    },
     channelRefunds: started.app.get(ChannelRefunds),
     providerRefunds: started.app.get(ProviderRefunds),
     stoppedCards: () => started.app.get(StoppedCardsJob).runOnce(),

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderDetail, OrderList, ProviderRefundDetail, RefundDetail } from '../src/admin/api.js';
 import type { ChannelRefund } from '../src/refunds/channel-refund.js';
 import { Decimal } from '../src/shared/money.js';
-import { logIn } from './support/admin.js';
+import { approveRefund, logIn } from './support/admin.js';
 import { china, seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider, signed } from './support/fake-provider.js';
@@ -226,7 +226,7 @@ describe('the orders page', () => {
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [second!.id] }).expect(200)).body;
     const [asked] = (await app.admin.get('refunds').expect(200)).body.refunds as RefundDetail[];
     expect(asked!.cards.map((c) => [c.cardId, c.plan])).toEqual([[second!.id, 'China 1GB/Day · 4 Days']]);
-    await app.admin.post(`refunds/${id}/approve`).expect(204);
+    await approveRefund(app.admin, id, 204);
     const [back] = (await app.admin.get('provider-refunds').expect(200)).body as ProviderRefundDetail[];
     expect([back!.label, back!.plan, back!.costUsd]).toEqual(['Card 2 of 2', 'China 1GB/Day · 4 Days', '2.88']);
     const afterRefund = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
@@ -326,9 +326,10 @@ describe('the refunds page', () => {
       { cardId: third!.id, usage: 'used', paidMyr: '73.08', defaultMyr: null },
     ]);
 
-    const missing = await app.admin.post(`refunds/${id}/approve`).expect(409);
+    await app.admin.post(`refunds/${id}/approve`, { amounts: {} }).expect(400); // not without what the admin saw
+    const missing = await approveRefund(app.admin, id, 409);
     expect(missing.body.message).toBe(`Card ${third!.id} is used: enter the amount`);
-    await app.admin.post(`refunds/${id}/approve`, { amounts: { [third!.id]: '20.00' } }).expect(204);
+    await approveRefund(app.admin, id, 204, { [third!.id]: '20.00' });
 
     expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED', 'REFUNDED']);
     expect(await list(app)).toEqual([]); // nothing waits any more
@@ -343,6 +344,25 @@ describe('the refunds page', () => {
       cost,
       cost,
     ]);
+  });
+
+  it('refuses an approval when an eSIM was used after the admin looked', async () => {
+    const app = await start();
+    const page = await website(app);
+    await bringEsims(app);
+    const [first] = await cards();
+    const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [first!.id] }).expect(200)).body;
+    const looked = (await app.admin.get(`refunds/${id}/usage`).expect(200)).body;
+    expect(looked).toEqual([{ cardId: first!.id, usage: 'unused', paidMyr: '14.88', defaultMyr: '14.88' }]);
+    provider.statuses.set(first!.attempts[0]!.idempotencyKey, { orderStatus: 'INUSE', profileState: 'Enabled' });
+
+    const refused = await app.admin
+      .post(`refunds/${id}/approve`, { amounts: { [first!.id]: '14.88' }, seen: { [first!.id]: 'unused' } })
+      .expect(409);
+
+    expect(refused.body.message).toBe(`Card ${first!.id} has been used since you looked: look again`);
+    expect(provider.sales.size).toBe(2);
+    expect([await statuses(), await ledger()]).toEqual([['DELIVERED', 'DELIVERED'], [cost, cost]]);
   });
 
   it('rejects a refund, and the card goes on', async () => {
@@ -382,7 +402,8 @@ describe('the refunds page', () => {
     const [waiting] = await list(app);
     expect(waiting).toMatchObject({ needs: 'seller-center', totalMyr: '14.88', cards: [{ cardId: first!.id, certain: false }] });
     expect(waiting!.choices.map((c) => [c.cardId, c.label])).toEqual([[first!.id, 'Card 1 of 2'], [second!.id, 'Card 2 of 2']]);
-    for (const decision of ['approve', 'reject']) await app.admin.post(`refunds/${waiting!.id}/${decision}`).expect(409);
+    await app.admin.post(`refunds/${waiting!.id}/approve`, { seen: {} }).expect(409);
+    await app.admin.post(`refunds/${waiting!.id}/reject`).expect(409);
     // Of both: it could be for either.
     provider.statuses.set(second!.attempts[0]!.idempotencyKey, { orderStatus: 'INUSE', profileState: 'Enabled' });
     expect((await app.admin.get(`refunds/${waiting!.id}/usage`).expect(200)).body.map((c: { cardId: string; usage: string }) => [c.cardId, c.usage])).toEqual([
@@ -408,7 +429,7 @@ describe('the refunds page', () => {
     const [first] = await cards();
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [first!.id] }).expect(200)).body;
     expect(await providerRefunds(app)).toEqual([]);
-    await app.admin.post(`refunds/${id}/approve`).expect(204);
+    await approveRefund(app.admin, id, 204);
 
     const [row] = await providerRefunds(app);
     expect(row).toEqual({
@@ -441,7 +462,7 @@ describe('the refunds page', () => {
     await app.purchases();
     const [card] = await cards();
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [card!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     const key = card!.attempts[0]!.idempotencyKey;
     await app.notify(provider.failedWebhook(key, '5044'));
     await app.notify(provider.issuedWebhook(key)); // it succeeded after all

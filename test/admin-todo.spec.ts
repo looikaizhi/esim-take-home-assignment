@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TodoAction, TodoEntry } from '../src/admin/api.js';
 import type { ChannelRefund } from '../src/refunds/channel-refund.js';
 import { Decimal } from '../src/shared/money.js';
-import { logIn } from './support/admin.js';
+import { approveRefund, logIn } from './support/admin.js';
 import { china, seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
@@ -100,7 +100,7 @@ describe('the to-do list', () => {
 
     const entry = await only(app, 'open-refund');
     expect(entry).toMatchObject({ urgency: 'buyer', title: 'A refund waits for your decision', detail: '1 eSIM' });
-    await app.admin.post(`refunds/${entry.action.refundId}/approve`).expect(204);
+    await approveRefund(app.admin, entry.action.refundId, 204);
     expect(await app.todo()).toEqual([]); // it was never bought, so the provider owes us nothing
   });
 
@@ -243,7 +243,7 @@ describe('the to-do list', () => {
     const page = await website(app);
     await bringEsims(app);
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [(await cards())[0]!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
 
     const entry = await only(app, 'provider-refund');
     expect(entry).toMatchObject({ urgency: 'money', detail: 'Card 1 of 1: ask the provider for USD 2.48 back' });
@@ -279,7 +279,7 @@ describe('the to-do list', () => {
     const [card] = await cards();
     const key = card!.attempts[0]!.idempotencyKey;
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [card!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     await app.providerRefunds.record((await db.refundItem.findFirstOrThrow()).id, '0');
     provider.terminateAnswer = 'unsupported';
     await app.notify(provider.orderStatusWebhook(key, 'INUSE', '2026-01-16T10:00:00Z'));
@@ -403,7 +403,7 @@ describe('the to-do list', () => {
     const page = await website(app);
     await bringEsims(app);
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [(await cards())[0]!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     await app.push(await db.shop.findUniqueOrThrow({ where: { code: 'SP1' } }), 'NOT-THERE');
     for (let i = 0; i < 3; i++) {
       app.clock.advance(5 * MINUTE);

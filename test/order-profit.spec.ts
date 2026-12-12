@@ -134,7 +134,7 @@ describe('the profit of an order', () => {
 
     if (where === 'WEBSITE') {
       const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [first!.id] }).expect(200)).body;
-      await app.refunds.approve(id, used ? { [first!.id]: '60.00' } : {});
+      await app.approveRefund(id, used ? { [first!.id]: '60.00' } : {});
     } else {
       await reports(app, where, marketplaceOrder(where, quantity), [refunded(1, '60.00')]);
       if (quantity > 1) await app.channelRefunds.confirm((await db.refundCase.findFirstOrThrow()).id, [first!.id]);
@@ -271,7 +271,7 @@ describe('while a card is still to be bought', () => {
     const page = await place(app, 'WEBSITE', 2);
     const [first] = await cards();
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [first!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     await bringEsims(app);
 
     expect(await shown(app)).toEqual(['16.40', 'settled']); // 120 - 3.60 - 60 - 40
@@ -611,7 +611,7 @@ describe('a Provider Refund', () => {
     const [card] = await cards();
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [card!.id] }).expect(200)).body;
     expect((await profit(app))!.awaitedProviderRefunds).toEqual([]);
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     const item = (await db.refundItem.findFirstOrThrow()).id;
 
     expect((await profit(app))!.awaitedProviderRefunds).toEqual([{ cardId: card!.id, state: 'not requested' }]);
@@ -632,7 +632,7 @@ describe('a Provider Refund', () => {
     await app.purchases();
     const [card] = await cards();
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [card!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     const key = card!.attempts[0]!.idempotencyKey;
     await app.notify(provider.failedWebhook(key, '5044'));
     await app.notify(provider.issuedWebhook(key)); // it succeeded after all

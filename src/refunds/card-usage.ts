@@ -15,9 +15,10 @@ export class CardUsage {
   ) {}
 
   /**
-   * Asks the provider, and records what it says. A card that never reached its buyer is unused;
-   * one the provider does not know is unclear, for a person to decide. Throws when the provider
-   * cannot be asked.
+   * Asks the provider, records what it says, and answers from what is recorded then: a notice
+   * that came while it was asked, and so is newer than its answer, counts instead. A card that never reached its buyer is unused; one the
+   * provider does not know is unclear, for a person to decide. Throws when the provider cannot be
+   * asked.
    */
   async check(cardId: string): Promise<Usage> {
     const card = await this.database.esimUnit.findUniqueOrThrow({
@@ -38,6 +39,7 @@ export class CardUsage {
     if (found.profileState) {
       await recordCardStatus(this.database, 'profile-changed', [{ ...said, value: found.profileState }]);
     }
-    return esimUsage(found.orderStatus, found.profileState);
+    const stored = await this.database.esimUnit.findUniqueOrThrow({ where: { id: cardId } });
+    return esimUsage(stored.providerOrderStatus, stored.profileState);
   }
 }

@@ -70,7 +70,7 @@ describe("the buyer's order page", () => {
     await app.refunds.reject(ours.id);
     app.clock.advance(1000);
     await app.askRefund(orderPage, { requestId: 'R2', cards: [second!.id] }).expect(200);
-    await app.refunds.approve((await db.refundCase.findFirstOrThrow({ where: { externalRefundId: 'buyer:R2' } })).id);
+    await app.approveRefund((await db.refundCase.findFirstOrThrow({ where: { externalRefundId: 'buyer:R2' } })).id);
 
     const { refunds }: OrderPage = (await app.orderPage(orderPage).expect(200)).body;
 

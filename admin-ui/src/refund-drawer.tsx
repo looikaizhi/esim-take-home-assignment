@@ -23,7 +23,8 @@ export function RefundDrawer({ id, onClose, onChanged }: { id: string | undefine
   // Asks the provider, so only while there is something to decide.
   const usage = useLoad<ReviewedCard[]>(id && waiting ? `refunds/${id}/usage` : null);
   const reload = async () => {
-    await Promise.all([refund.reload(), onChanged()]);
+    // Whether a card was used is asked again too: a refusal may say it changed.
+    await Promise.all([refund.reload(), usage.reload(), onChanged()]);
   };
   return (
     <Drawer open={id !== undefined} size="min(820px, 100vw)" title="Refund" onClose={onClose}>
@@ -122,14 +123,16 @@ function Decision({ refund, usage, reload }: { refund: RefundDetail; usage: Revi
   const [asking, setAsking] = useState(false);
 
   useEffect(() => {
-    // An unused eSIM goes back in full unless the admin says otherwise.
+    // An unused eSIM goes back in full unless the admin says otherwise; one used since needs an amount.
     for (const { cardId, defaultMyr } of usage ?? []) {
-      if (defaultMyr && !form.isFieldTouched(cardId)) form.setFieldValue(cardId, defaultMyr);
+      if (!form.isFieldTouched(cardId)) form.setFieldValue(cardId, defaultMyr ?? undefined);
     }
   }, [usage, form]);
 
   const ask = () => form.validateFields().then(() => setAsking(true), () => {});
-  const approve = () => act(() => post(`refunds/${refund.id}/approve`, { amounts: form.getFieldsValue() }), 'Approved');
+  // With whether each eSIM was used as shown here: the server refuses if one has been used since.
+  const seen = Object.fromEntries((usage ?? []).map((card) => [card.cardId, card.usage]));
+  const approve = () => act(() => post(`refunds/${refund.id}/approve`, { amounts: form.getFieldsValue(), seen }), 'Approved');
   return (
     <Form form={form}>
       <Table<RefundedCard>

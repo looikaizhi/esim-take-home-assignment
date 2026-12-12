@@ -121,7 +121,7 @@ describe('the report', () => {
     const before = await rows(app);
     const [first] = await cardsOf(db);
     const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [first!.id] }).expect(200)).body;
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
     const after = await rows(app);
 
     // The gateway's 3% of 90.00 is 2.70: 1.80 for China and 0.90 for Thailand, and it is not returned.

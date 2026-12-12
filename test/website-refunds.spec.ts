@@ -133,13 +133,13 @@ describe('asking for a refund', () => {
     const { orderPage, ids } = await delivered(app, twoCards);
 
     const contested = await ask(app, orderPage, [ids[0]!], 'R1');
-    const both = await Promise.allSettled([app.refunds.approve(contested), app.refunds.reject(contested)]);
+    const both = await Promise.allSettled([app.approveRefund(contested), app.refunds.reject(contested)]);
     expect(both.filter((r) => r.status === 'rejected').map((r) => r.reason)).toEqual([expect.any(RefundRefused)]);
 
     const approved = await ask(app, orderPage, [ids[1]!], 'R2');
-    await app.refunds.approve(approved);
+    await app.approveRefund(approved);
     await app.withdrawRefund(orderPage, approved).expect(409);
-    await expect(app.refunds.approve(approved)).rejects.toThrow(RefundRefused);
+    await expect(app.approveRefund(approved)).rejects.toThrow(RefundRefused);
     await expect(app.refunds.reject(approved)).rejects.toThrow(RefundRefused);
     // The contested one is refunded once, or not at all.
     const first = (await statuses())[0];
@@ -174,7 +174,7 @@ describe('asking for a refund', () => {
     const { id } = await app.refunds.openByAdmin(order.id, { requestId: 'A1', cards: ids, reason: 'We cannot supply it' });
     expect(await shown(app, orderPage)).toEqual([['refund requested', false]]);
     await app.withdrawRefund(orderPage, id).expect(409); // not the buyer's to withdraw
-    await app.refunds.approve(id);
+    await app.approveRefund(id);
 
     expect(await statuses()).toEqual(['REFUNDED']);
   });
@@ -184,7 +184,7 @@ describe('an approved refund', () => {
   it('cancels a card not bought yet, at no cost, and leaves the others alone', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await place(app, twoCards);
-    await app.refunds.approve(await ask(app, orderPage, [ids[0]!]));
+    await app.approveRefund(await ask(app, orderPage, [ids[0]!]));
 
     app.clock.advance(DAY);
     await bringEsims(app);
@@ -200,7 +200,7 @@ describe('an approved refund', () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, twoCards);
 
-    await app.refunds.approve(await ask(app, orderPage, [ids[1]!]));
+    await app.approveRefund(await ask(app, orderPage, [ids[1]!]));
 
     expect(await statuses()).toEqual(['DELIVERED', 'REFUNDED']);
     expect(await shown(app, orderPage)).toEqual([['ready', true], ['refunded', false]]);
@@ -212,7 +212,7 @@ describe('an approved refund', () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await place(app, oneCard);
     await app.purchases();
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
     expect(await statuses()).toEqual(['PURCHASING']); // too late to stop
     expect(await shown(app, orderPage)).toEqual([['refunded', false]]);
 
@@ -230,7 +230,7 @@ describe('an approved refund', () => {
     const { orderPage, ids } = await place(app, oneCard);
     provider.script.push(async () => ({ kind: 'accepted', providerOrderNo: 'PV-FAILS-LATER' }));
     await app.purchases();
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
 
     await app.notify(provider.failedWebhook(provider.calls[0]!.idempotencyKey, '5044'));
     app.clock.advance(DAY);
@@ -251,7 +251,7 @@ describe('an approved refund', () => {
     expect(await app.admin.retryAfterTopUp()).toBe(0);
     await app.refunds.reject(refund);
     expect(await statuses()).toEqual(['FAILED']); // still for an admin to decide
-    await app.refunds.approve(await ask(app, orderPage, ids, 'R2'));
+    await app.approveRefund(await ask(app, orderPage, ids, 'R2'));
 
     expect([await statuses(), provider.calls.length]).toEqual([['CANCELLED'], 1]);
     expect(await ledger()).toEqual([buyerRefund('14.88')]);
@@ -262,7 +262,7 @@ describe('an approved refund', () => {
     const { orderPage, ids } = await place(app, oneCard);
     await bringEsims(app);
 
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
     await app.deliveries();
 
     expect(await statuses()).toEqual(['REFUNDED']);
@@ -304,7 +304,7 @@ describe('a refund meeting a purchase or a delivery', () => {
     app.clock.advance(2 * MINUTE);
     await app.purchases();
     expect([provider.calls.length, provider.lookups.length, await statuses()]).toEqual([1, 1, ['PURCHASING']]);
-    await app.refunds.approve(refund);
+    await app.approveRefund(refund);
     app.clock.advance(2 * MINUTE);
     await app.purchases();
 
@@ -336,7 +336,7 @@ describe('a refund meeting a purchase or a delivery', () => {
     const { orderPage, ids } = await place(app, oneCard);
     provider.script.push(async () => ({ kind: 'unknown', reason: 'timed out' }));
     await app.purchases();
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
 
     for (let i = 0; i < 12; i++) {
       app.clock.advance(2 * MINUTE);
@@ -410,8 +410,8 @@ describe('how much the buyer gets back', () => {
       { cardId: ids[0], usage, paidMyr: '14.88', defaultMyr: usage === 'unused' ? '14.88' : null },
     ]);
     if (usage === 'unused') return;
-    await expect(app.refunds.approve(refund)).rejects.toThrow('enter the amount');
-    await app.refunds.approve(refund, { [ids[0]!]: '5.00' });
+    await expect(app.approveRefund(refund)).rejects.toThrow('enter the amount');
+    await app.approveRefund(refund, { [ids[0]!]: '5.00' });
     expect(await ledger()).toEqual([buyerRefund('5.00'), cost]);
   });
 
@@ -432,6 +432,56 @@ describe('how much the buyer gets back', () => {
     expect((await cards())[0]!.providerOrderStatus).toBe('INUSE');
   });
 
+  it('counts a notice of use that came while the provider was asked', async () => {
+    const app = await startFlow(provider);
+    const { orderPage, ids } = await delivered(app, oneCard);
+    const refund = await ask(app, orderPage, ids);
+    const key = provider.calls[0]!.idempotencyKey;
+    const stale = (await provider.findOrder(provider.calls[0]!.channelOrderNo))!; // not installed
+    provider.lookupScript.push(async () => {
+      await app.notify(provider.orderStatusWebhook(key, 'INUSE', new Date(app.clock.now().getTime() + 1000).toISOString()));
+      return stale;
+    });
+
+    expect(await app.refunds.review(refund)).toEqual([{ cardId: ids[0], usage: 'used', paidMyr: '14.88', defaultMyr: null }]);
+    await expect(app.approveRefund(refund)).rejects.toThrow(`Card ${ids[0]} is used: enter the amount`);
+    await app.approveRefund(refund, { [ids[0]!]: '5.00' });
+    expect(await ledger()).toEqual([buyerRefund('5.00'), cost]);
+  });
+
+  it('refuses an amount the admin decided on before the card was used', async () => {
+    const app = await startFlow(provider);
+    const { orderPage, ids } = await delivered(app, oneCard);
+    const refund = await ask(app, orderPage, ids);
+    const [seen] = await app.refunds.review(refund);
+    expect(seen).toEqual({ cardId: ids[0], usage: 'unused', paidMyr: '14.88', defaultMyr: '14.88' });
+    const later = new Date(app.clock.now().getTime() + 1000).toISOString();
+    await app.notify(provider.orderStatusWebhook(provider.calls[0]!.idempotencyKey, 'INUSE', later));
+
+    await expect(app.refunds.approve(refund, { seen: { [ids[0]!]: 'unused' }, amounts: { [ids[0]!]: '14.88' } })).rejects.toThrow(
+      `Card ${ids[0]} has been used since you looked: look again`,
+    );
+    expect([await statuses(), await ledger()]).toEqual([['DELIVERED'], [cost]]);
+    await app.refunds.approve(refund, { seen: { [ids[0]!]: 'used' }, amounts: { [ids[0]!]: '5.00' } });
+    expect([await statuses(), await ledger()]).toEqual([['REFUNDED'], [buyerRefund('5.00'), cost]]);
+  });
+
+  it('checks again for use once it holds the order, after asking the provider', async () => {
+    const app = await startFlow(provider);
+    const { orderPage, ids } = await delivered(app, oneCard);
+    const refund = await ask(app, orderPage, ids);
+    const review = app.refunds.review.bind(app.refunds);
+    vi.spyOn(app.refunds, 'review').mockImplementationOnce(async (...args) => {
+      const reviewed = await review(...args); // unused, as the provider says
+      const later = new Date(app.clock.now().getTime() + 1000).toISOString();
+      await app.notify(provider.orderStatusWebhook(provider.calls[0]!.idempotencyKey, 'INUSE', later));
+      return reviewed;
+    });
+
+    await expect(app.refunds.approve(refund, { seen: { [ids[0]!]: 'unused' } })).rejects.toThrow(`Card ${ids[0]} has been used since you looked: look again`);
+    expect([await statuses(), await ledger()]).toEqual([['DELIVERED'], [cost]]);
+  });
+
   it('is for an admin to say when the provider cannot tell', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, oneCard);
@@ -439,8 +489,9 @@ describe('how much the buyer gets back', () => {
     provider.lookupScript.push(async () => Promise.reject(new Error('Provider unreachable')));
     provider.lookupScript.push(async () => null);
 
-    await expect(app.refunds.approve(refund)).rejects.toThrow('enter the amount');
-    await expect(app.refunds.approve(refund)).rejects.toThrow('enter the amount');
+    const unclear = { seen: { [ids[0]!]: 'unclear' as const } };
+    await expect(app.refunds.approve(refund, unclear)).rejects.toThrow('enter the amount');
+    await expect(app.refunds.approve(refund, unclear)).rejects.toThrow('enter the amount');
     expect(await statuses()).toEqual(['DELIVERED']);
   });
 
@@ -450,10 +501,10 @@ describe('how much the buyer gets back', () => {
     const refund = await ask(app, orderPage, ids);
 
     for (const amount of ['14.89', '-0.01', '1.005', 'abc']) {
-      await expect(app.refunds.approve(refund, { [ids[0]!]: amount })).rejects.toThrow(RefundRefused);
+      await expect(app.approveRefund(refund, { [ids[0]!]: amount })).rejects.toThrow(RefundRefused);
     }
-    await expect(app.refunds.approve(refund, { 'another-card': '1.00' })).rejects.toThrow(RefundRefused);
-    await app.refunds.approve(refund, { [ids[0]!]: '0' });
+    await expect(app.approveRefund(refund, { 'another-card': '1.00' })).rejects.toThrow(RefundRefused);
+    await app.approveRefund(refund, { [ids[0]!]: '0' });
 
     const items = await db.refundItem.findMany({ orderBy: { buyerRefundMyr: 'asc' } });
     expect(items.map((i) => [i.esimUnitId, i.buyerRefundMyr!.toFixed(2)])).toEqual([
@@ -477,7 +528,7 @@ describe('a refunded card that is used', () => {
   /** A delivered card, refunded. Returns the key of its purchase. */
   async function refundedCard(app: Flow) {
     const { orderPage, ids } = await delivered(app, oneCard);
-    await app.refunds.approve(await ask(app, orderPage, ids), { [ids[0]!]: '5.00' });
+    await app.approveRefund(await ask(app, orderPage, ids), { [ids[0]!]: '5.00' });
     return provider.calls[0]!.idempotencyKey;
   }
   const inUse = { orderStatus: 'INUSE', profileState: 'Enabled' };
@@ -492,7 +543,7 @@ describe('a refunded card that is used', () => {
     await app.stoppedCards();
     expect(provider.terminations).toEqual([]); // only asked for so far
 
-    await app.refunds.approve(refund, { [ids[0]!]: '5.00' });
+    await app.approveRefund(refund, { [ids[0]!]: '5.00' });
     app.clock.advance(MINUTE);
     await app.stoppedCards();
     app.clock.advance(MINUTE);
@@ -539,7 +590,7 @@ describe('a refunded card that is used', () => {
   it('is looked up again an hour after the provider could not be asked, which then holds nothing up', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, twoCards);
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
     const before = provider.lookups.length;
     provider.lookupScript.push(async () => Promise.reject(new Error('Provider unreachable')));
 
@@ -589,7 +640,7 @@ describe('a refunded card that is used', () => {
 describe('a Provider Refund', () => {
   async function refundItem(app: Flow) {
     const { orderPage, ids } = await delivered(app, oneCard);
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
     return db.refundItem.findFirstOrThrow();
   }
   const state = async () =>
@@ -630,7 +681,7 @@ describe('a Provider Refund', () => {
   it('is recorded for part of the price of one card out of three', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, threeCards);
-    await app.refunds.approve(await ask(app, orderPage, [ids[1]!]), { [ids[1]!]: '5.00' });
+    await app.approveRefund(await ask(app, orderPage, [ids[1]!]), { [ids[1]!]: '5.00' });
 
     await app.providerRefunds.record((await db.refundItem.findFirstOrThrow()).id, '0.50');
 
@@ -643,7 +694,7 @@ describe('a Provider Refund', () => {
     const { orderPage, ids } = await place(app, oneCard);
     await app.purchases();
     const key = provider.calls[0]!.idempotencyKey;
-    await app.refunds.approve(await ask(app, orderPage, ids));
+    await app.approveRefund(await ask(app, orderPage, ids));
     await app.notify(provider.failedWebhook(key, '5044'));
     await app.notify(provider.issuedWebhook(key)); // it succeeded after all
     const [card] = await cards();
@@ -661,7 +712,7 @@ describe('a Provider Refund', () => {
     const refund = await ask(app, orderPage, ids);
     const { id } = await db.refundItem.findFirstOrThrow();
     await expect(app.providerRefunds.markRequested(id)).rejects.toThrow(RefundRefused); // not approved yet
-    await app.refunds.approve(refund);
+    await app.approveRefund(refund);
 
     await expect(app.providerRefunds.record(id, '1.00')).rejects.toThrow(RefundRefused); // never bought
     expect(await state()).toBeNull();

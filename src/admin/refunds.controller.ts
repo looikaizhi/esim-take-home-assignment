@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, UseFilters, UseGua
 import { z } from 'zod';
 import { ChannelRefunds } from '../refunds/channel-refunds.js';
 import { ProviderRefunds } from '../refunds/provider-refunds.js';
+import { USAGES } from '../provider/usage.js';
 import { Refunds, type ReviewedCard } from '../refunds/refunds.js';
 import { Database } from '../shared/database.js';
 import { parseBody } from '../shared/parse-body.js';
@@ -17,7 +18,11 @@ const listQuery = z.object({
   show: z.enum(['waiting', 'all']).default('waiting'),
   page: z.coerce.number().int().min(1).default(1),
 });
-const decision = z.object({ amounts: z.record(z.string(), z.string()).default({}) });
+const decision = z.object({
+  amounts: z.record(z.string(), z.string()).default({}),
+  /** Whether each card was used, as the admin saw it. */
+  seen: z.record(z.string(), z.enum(USAGES)),
+});
 const choice = z.object({ cards: z.array(z.string().min(1)).min(1) });
 const credited = z.object({ usd: z.string() });
 
@@ -67,7 +72,7 @@ export class AdminRefundsController {
   @Post('refunds/:id/approve')
   @HttpCode(204)
   approve(@Param('id') id: string, @Body() body: unknown): Promise<void> {
-    return this.refunds.approve(id, parseBody(decision, body).amounts);
+    return this.refunds.approve(id, parseBody(decision, body));
   }
 
   @Post('refunds/:id/reject')

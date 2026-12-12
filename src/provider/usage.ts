@@ -1,5 +1,6 @@
 /** Whether an eSIM has been used, in our own words. */
-export type Usage = 'unused' | 'unclear' | 'used';
+export const USAGES = ['unused', 'unclear', 'used'] as const;
+export type Usage = (typeof USAGES)[number];
 
 /** It has connected. A terminated order must have been in use. */
 const CONNECTED = ['ACTIVATED', 'INUSE', 'USED', 'TERMINATION'];

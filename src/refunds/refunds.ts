@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { z } from 'zod';
 import type { Prisma, RefundCase, RefundItem } from '../generated/prisma/client.js';
 import { lockOrder } from '../orders/lock-order.js';
-import type { Usage } from '../provider/usage.js';
+import { esimUsage, type Usage } from '../provider/usage.js';
 import { Clock } from '../shared/clock.js';
 import { Database } from '../shared/database.js';
 import { noRefund } from './card-refund.js';
@@ -90,14 +90,22 @@ export class Refunds {
 
   /**
    * The admin says yes: the cards stop for good, and the buyer gets these amounts back, by card.
-   * An unused card without an amount is refunded in full; any other needs one.
+   * An unused card without an amount is refunded in full; any other needs one. `seen` is whether
+   * each card was used, as the admin saw it when deciding. A card used since is refused, and
+   * checked again once the order is held: its amount was decided for an eSIM nobody had used.
    */
-  async approve(refundId: string, amounts: Record<string, string> = {}): Promise<void> {
+  async approve(refundId: string, { seen, amounts = {} }: { seen: Record<string, Usage>; amounts?: Record<string, string> }): Promise<void> {
     const { orderId } = await this.database.refundCase.findUniqueOrThrow({ where: { id: refundId } });
     await this.mustBeWebsite(orderId);
     const reviewed = await this.review(refundId); // asks the provider, so before the transaction
-    const stranger = Object.keys(amounts).find((cardId) => !reviewed.some((card) => card.cardId === cardId));
+    const stranger = Object.keys({ ...amounts, ...seen }).find((cardId) => !reviewed.some((card) => card.cardId === cardId));
     if (stranger) throw new RefundRefused(`Card ${stranger} is not in this refund`);
+    const refuseIfUsedSince = (cardId: string, usage: Usage) => {
+      const seenUsage = seen[cardId];
+      if (!seenUsage) throw new RefundRefused(`Look at whether card ${cardId} was used first`);
+      if (usage === 'used' && seenUsage !== 'used') throw new RefundRefused(`Card ${cardId} has been used since you looked: look again`);
+    };
+    for (const { cardId, usage } of reviewed) refuseIfUsedSince(cardId, usage);
     const back = reviewed.map(({ cardId, usage, paidMyr, defaultMyr }) => {
       const text = amounts[cardId] ?? defaultMyr;
       if (text === null) throw new RefundRefused(`Card ${cardId} is ${usage}: enter the amount`);
@@ -109,6 +117,10 @@ export class Refunds {
     const now = this.clock.now();
     await this.database.$transaction(async (tx) => {
       await lockOrder(tx, orderId);
+      // A notice of use may have come since the provider was asked.
+      for (const card of await tx.esimUnit.findMany({ where: { id: { in: back.map(({ cardId }) => cardId) } } })) {
+        refuseIfUsedSince(card.id, esimUsage(card.providerOrderStatus, card.profileState));
+      }
       await this.decide(tx, refundId, 'APPROVED');
       for (const { cardId, amount } of back) {
         const item = await tx.refundItem.update({

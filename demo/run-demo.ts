@@ -248,7 +248,9 @@ async function runWith(
       if (order.channel === 'WEBSITE') {
         const { pageToken } = await saved(order);
         const { id } = await post(`/orders/${pageToken}/refunds`, { requestId: 'R1', cards: [card.id] });
-        await app.get(Refunds).approve(id, order.refund!.used ? { [card.id]: order.price.toFixed(2) } : {});
+        // As an admin does: having looked at whether the eSIM was used.
+        const seen = Object.fromEntries((await app.get(Refunds).review(id)).map((reviewed) => [reviewed.cardId, reviewed.usage]));
+        await app.get(Refunds).approve(id, { seen, amounts: order.refund!.used ? { [card.id]: order.price.toFixed(2) } : {} });
       } else {
         await changes(order, true);
         // Three alike, and the platform does not say which one: an admin does.
