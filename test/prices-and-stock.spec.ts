@@ -455,6 +455,61 @@ describe('prices pushed at the same time', () => {
     expect(held.log).toHaveLength(4);
   });
 
+  it('publish an approved price only if it is still the one the admin saw when the listing gets its turn', async () => {
+    const app = await start();
+    await app.publish();
+    providerSells({ [shortTrip.oneGb2Days]: '2.10' }); // RM 12.60, +28.05% on RM 9.84: waits for an admin
+    await app.syncProducts();
+    await app.publish();
+    const twoDays = await variation('SP1-CN-DAY-1GB-02D');
+    const held = holdFirstPush(app.shopee);
+
+    const first = app.pricing.setOverride((await variation(SKU)).id, '16.00');
+    await held.reached;
+    const publisher = app.app.get(PricePublisher);
+    const publish = publisher.publishPrices.bind(publisher);
+    const queued = signal();
+    vi.spyOn(publisher, 'publishPrices').mockImplementationOnce((...args) => {
+      const turn = publish(...args);
+      queued.release();
+      return turn;
+    });
+    const approval = app.pricing.approve([{ variationId: twoDays.id, priceMyr: '12.60' }]);
+    await Promise.race([queued.reached, approval]); // checked by approve, then queued behind the held push
+    providerSells({ [shortTrip.oneGb2Days]: '3.00' }); // RM 18.00 while the approval waits its turn
+    await app.syncProducts();
+    held.release();
+    await first;
+
+    await expect(approval).rejects.toThrow('The price of SP1-CN-DAY-1GB-02D has changed again: look at it first');
+    expect(await published('SP1-CN-DAY-1GB-02D')).toEqual(['9.84']);
+    expect(pushes(app.shopee, 'SP1').at(-1)!.prices[1]).toEqual(['SP1-CN-DAY-1GB-02D', '9.84']);
+    expect((await app.issues()).find((i) => i.kind === 'needs-approval' && i.sku === 'SP1-CN-DAY-1GB-02D')?.detail).toBe(
+      'RM 9.84 → RM 18.00 (+82.93%)',
+    );
+  });
+
+  it('keep the price when the default one an admin went back to changes before the listing gets its turn', async () => {
+    const app = await start();
+    await app.publish();
+    const { id } = await variation(SKU);
+    const held = holdFirstPush(app.shopee);
+
+    const first = app.pricing.setOverride(id, '17.00');
+    await held.reached;
+    const { call: toDefault } = await queueOverride(app, id, null); // RM 14.88, as the admin saw it
+    providerSells({ [shortTrip.oneGb3Days]: '3.50' }); // RM 21.00 while it waits its turn
+    await app.syncProducts();
+    held.release();
+    await first;
+
+    await expect(toDefault).rejects.toThrow('It keeps its price, as the default one could not be published: it has changed again, look at it first');
+    expect(held.log).toEqual(['sent 17.00', 'answered 17.00']);
+    expect([await published(SKU), onPlatform(app.shopee)]).toEqual([['17.00'], '17.00']);
+    expect((await variation(SKU)).priceOverrideMyr?.toFixed(2)).toBe('17.00');
+    expect((await app.issues()).filter((i) => i.kind === 'needs-approval' && i.sku === SKU)).toEqual([]);
+  });
+
   it("keep another admin's price when going back to the default fails while it waits its turn", async () => {
     const app = await start();
     await app.publish();

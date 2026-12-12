@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { parseMoney, type Decimal } from '../shared/money.js';
-import { planPrices, priceProblems, type PlannedPrice } from './price-plan.js';
+import { planPrices, priceProblems, type Approvals, type PlannedPrice } from './price-plan.js';
 import { PricePublisher } from './price-publisher.js';
 import { targetPriceMyr } from './target-price.js';
 
@@ -20,10 +20,11 @@ export class PricingAdmin {
 
   /**
    * Sets this option's price on its channel, or with null goes back to the default price, which
-   * then counts as approved. Publishes the listing at once. Refused when the listing's prices would
+   * then counts as approved at what it is now. Publishes the listing at once. Refused when the listing's prices would
    * then break its channel's limit, unless they do already: it can take more than one price to
    * mend that, and none is published until it is. A price that the channel does not take now is sent
-   * again by the publish job; a default price that it does not take leaves everything as it was.
+   * again by the publish job; a default price that it does not take, or that changes before the
+   * listing's turn, leaves everything as it was.
    */
   async setOverride(variationId: string, priceMyr: string | null): Promise<void> {
     const price = priceMyr === null ? null : amountOrRefuse(priceMyr);
@@ -34,7 +35,8 @@ export class PricingAdmin {
     });
     const { listing } = variation;
     const withOverride = listing.variations.map((v) => (v.id === variationId ? { ...v, priceOverrideMyr: price } : v));
-    const approved = new Set(price === null ? [variationId] : []);
+    const { product } = listing.variations.find((v) => v.id === variationId)!;
+    const approved: Approvals = new Map(price === null ? [[variationId, targetPriceMyr(product.netPriceUsd, null, this.config.pricing)]] : []);
     const problemsOf = (prices: PlannedPrice[]) => priceProblems(listing.shop.channel, listing.code, prices);
     const problems = problemsOf(planPrices(withOverride, this.config.pricing, approved));
     const isPaused = problemsOf(planPrices(listing.variations, this.config.pricing)).length > 0;
@@ -42,7 +44,7 @@ export class PricingAdmin {
 
     await this.database.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: price } });
     const published = await this.publisher.publishPrices(listing.id, approved);
-    const why = published.pushError ?? published.problems[0];
+    const why = published.pushError ?? published.problems[0] ?? (published.changedSinceApproval.length > 0 ? 'it has changed again, look at it first' : null);
     if (price === null && why) {
       // Left like this it would wait for approval, as if its cost had changed. Unless another admin
       // set a price while this one waited its turn: that one stands.
@@ -57,28 +59,23 @@ export class PricingAdmin {
   /**
    * Publishes cost changes that moved the prices of these options by more than 20%: those of one
    * listing together, as they may keep its channel's limit only together. Each comes with the
-   * price the admin saw: one that has changed since is not published. An approval is not kept:
-   * when the channel does not take the prices, this throws once the others are published, and the
-   * admin approves again.
+   * price the admin saw, and is checked when its listing gets its turn: one whose cost changed again
+   * by more than 20% meanwhile still waits, and this throws once the others are published. One that
+   * moved less, or that another admin set a price for, needs no approval and is published as is.
+   * An approval is not kept: when the channel does not take the prices, this throws once the others
+   * are published, and the admin approves again.
    */
   async approve(seen: { variationId: string; priceMyr: string }[]): Promise<void> {
-    const approved = new Map(seen.map(({ variationId, priceMyr }) => [variationId, priceMyr]));
+    const approved: Approvals = new Map(seen.map(({ variationId, priceMyr }) => [variationId, amountOrRefuse(priceMyr)]));
     const variations = await this.database.listingVariation.findMany({
       where: { id: { in: [...approved.keys()] } },
-      include: { product: true, listing: { include: { shop: true } } },
+      include: { listing: { include: { shop: true } } },
     });
     if (variations.length < approved.size) throw new PriceRefused('One of these prices is gone: look again');
     const refused: string[] = [];
     for (const listing of new Map(variations.map((v) => [v.listingId, v.listing])).values()) {
-      const changed = variations.find((v) => {
-        const price = targetPriceMyr(v.product.netPriceUsd, v.priceOverrideMyr, this.config.pricing);
-        return v.listingId === listing.id && price.toFixed(2) !== approved.get(v.id);
-      });
-      if (changed) {
-        refused.push(`The price of ${changed.sku} has changed again: look at it first`);
-        continue;
-      }
-      const { problems, pushError } = await this.publisher.publishPrices(listing.id, new Set(approved.keys()));
+      const { problems, pushError, changedSinceApproval } = await this.publisher.publishPrices(listing.id, approved);
+      refused.push(...changedSinceApproval.map((sku) => `The price of ${sku} has changed again: look at it first`));
       refused.push(...problems);
       if (pushError) refused.push(`${listing.title} (${listing.shop.code}) is not published, approve it again: ${pushError}`);
     }

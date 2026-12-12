@@ -120,7 +120,7 @@ Why it has this shape:
 |---|---|
 | Admin sets an override | Published straight away |
 | Cost changed, price moves 20% or less | Published automatically |
-| Cost changed, price moves more than 20% | Waits for an admin; the old price stays. A provider typo must not make us sell below cost. |
+| Cost changed, price moves more than 20% | Waits for an admin; the old price stays. A provider typo must not make us sell below cost. The admin approves the price they saw; it is checked again when the listing's turn comes, and if the cost changed meanwhile it waits again. |
 | An override would break Shopee's 7× | Rejected |
 | A cost change would break Shopee's 7× | That listing stops publishing and appears in the to-do list |
 | The platform rejects the push | `pushError` is shown and the job tries again |

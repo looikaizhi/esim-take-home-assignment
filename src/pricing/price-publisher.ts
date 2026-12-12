@@ -3,7 +3,7 @@ import { Marketplaces } from '../channels/marketplace.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { errorLine } from '../shared/error-line.js';
-import { planPrices, priceProblems } from './price-plan.js';
+import { planPrices, priceProblems, staleApprovals, type Approvals } from './price-plan.js';
 
 /**
  * Sends a listing's prices and stock to its channel, and records them as what buyers see only
@@ -28,9 +28,11 @@ export class PricePublisher {
 
   /**
    * Publishes the listing's planned prices in one call, unless they would break the channel's
-   * limit: then nothing of the listing is published. Returns what stopped it, if anything.
+   * limit: then nothing of the listing is published. An approval is checked when the listing gets
+   * its turn: one whose price has changed while it waited is not used. Returns what stopped it, if
+   * anything.
    */
-  publishPrices(listingId: string, approved: ReadonlySet<string> = new Set()): Promise<PublishResult> {
+  publishPrices(listingId: string, approved: Approvals = new Map()): Promise<PublishResult> {
     return this.inTurn(listingId, () => this.pushPrices(listingId, approved));
   }
 
@@ -49,17 +51,19 @@ export class PricePublisher {
     return turn;
   }
 
-  private async pushPrices(listingId: string, approved: ReadonlySet<string>): Promise<PublishResult> {
+  private async pushPrices(listingId: string, approved: Approvals): Promise<PublishResult> {
     const listing = await this.database.listing.findUniqueOrThrow({
       where: { id: listingId },
       include: { shop: true, variations: { include: { product: true }, orderBy: { sku: 'asc' } } },
     });
     const prices = planPrices(listing.variations, this.config.pricing, approved);
+    const changedSinceApproval = staleApprovals(prices, approved);
+    const result = (problems: string[], pushError: string | null) => ({ problems, pushError, changedSinceApproval });
     const problems = priceProblems(listing.shop.channel, listing.code, prices);
-    if (problems.length > 0) return { problems, pushError: null };
+    if (problems.length > 0) return result(problems, null);
     // A push that failed is sent again even when the price is back where it was: the channel may have taken it.
     const changed = prices.some(({ variation, priceMyr }) => !variation.publishedPriceMyr?.eq(priceMyr) || variation.pushError?.startsWith(PRICE));
-    if (!changed) return { problems: [], pushError: null };
+    if (!changed) return result([], null);
 
     try {
       if (listing.shop.channel !== 'WEBSITE') {
@@ -73,7 +77,7 @@ export class PricePublisher {
     } catch (error) {
       const pushError = `${PRICE}${errorLine(error)}`;
       await this.database.listingVariation.updateMany({ where: { listingId }, data: { pushError } });
-      return { problems: [], pushError };
+      return result([], pushError);
     }
     await this.database.$transaction([
       ...prices.map((p) =>
@@ -81,7 +85,7 @@ export class PricePublisher {
       ),
       clearErrors(this.database, { listingId }, PRICE),
     ]);
-    return { problems: [], pushError: null };
+    return result([], null);
   }
 
   private async pushStock(listingId: string): Promise<string | null> {
@@ -123,4 +127,6 @@ export interface PublishResult {
   problems: string[];
   /** Why the channel did not take them; the job sends them again. */
   pushError: string | null;
+  /** SKUs approved at a price that is no longer theirs: they still wait for an admin. */
+  changedSinceApproval: string[];
 }

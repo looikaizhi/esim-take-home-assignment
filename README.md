@@ -393,7 +393,7 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 - Replace a faulty eSIM, warn before the provider balance runs out (`account/balance`), and keep the encryption key in a KMS.
 - Several admin accounts with their own roles, and a record of who did what.
 - Run several processes. Five things assume one, and each would need a database lock or check first: two processes could send the same card in the chat, save an older settlement figure over a newer one, send a listing's prices out of order, both mark an order shipped, and each count failed admin logins on its own.
-- Close the gaps left in one process. A first settlement reading from before a refund no larger than the platform's fee still settles the order, off by at most that refund unless the figures change within 30 days. A price update that timed out, if the platform applies it after a later one succeeded, goes unnoticed, as prices are not read back. Approving a price checks it before the listing's turn, so a cost change made while waiting can be published as approved.
+- Close the gaps left in one process. A first settlement reading from before a refund no larger than the platform's fee still settles the order, off by at most that refund unless the figures change within 30 days. A price update that timed out, if the platform applies it after a later one succeeded, goes unnoticed, as prices are not read back.
 
 ## Where things are
 
