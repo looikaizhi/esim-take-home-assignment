@@ -41,7 +41,8 @@ export class OrderIntake {
    * whatever arrives later.
    * A paid order whose items changed since buys and refunds nothing for the change: it comes back
    * with changedAfterPayment, for the caller to refuse or flag. On the website, any other change
-   * counts too; a platform may adjust its amounts after payment.
+   * counts too, another buyer included while we keep the first one's details; a platform may
+   * adjust its amounts after payment.
    */
   async receive(shop: Shop, order: ChannelOrder): Promise<Received> {
     try {
@@ -96,7 +97,8 @@ export class OrderIntake {
     const strict = shop.channel === 'WEBSITE';
     const changedAfterPayment =
       saved.paidAt !== null &&
-      shape(saved, saved.items, strict) !== shape({ ...order, paidAt: order.paidAt ?? saved.paidAt }, order.items.map(asSaved), strict);
+      (shape(saved, saved.items, strict) !== shape({ ...order, paidAt: order.paidAt ?? saved.paidAt }, order.items.map(asSaved), strict) ||
+        (strict && (await this.isAnotherBuyer(tx, shop, saved, order))));
     // The website's caller is refused then: what it sent is not the order we have, and none of it is kept.
     const refused = strict && changedAfterPayment;
     if (!refused) await this.keepBuyerDetails(tx, shop, saved, order);
@@ -138,6 +140,13 @@ export class OrderIntake {
   /** A paid order without a payment time from its channel counts as paid when we heard of it. */
   private paidAt(order: ChannelOrder): Date | null {
     return order.status === 'PAID' ? (order.paidAt ?? this.clock.now()) : null;
+  }
+
+  /** Whether the order names a buyer other than the one we keep: not once their details are due to be deleted. */
+  private async isAnotherBuyer(tx: Prisma.TransactionClient, shop: Shop, saved: Order, order: ChannelOrder): Promise<boolean> {
+    if (!order.buyer || purgeAfter(saved.placedAt) <= this.clock.now()) return false;
+    const kept = await tx.orderBuyerPii.findUnique({ where: { orderId: saved.id }, select: { buyerIdHash: true } });
+    return kept?.buyerIdHash != null && kept.buyerIdHash !== this.secrets.hashBuyerId(shop.channel, order.buyer.id);
   }
 
   /**
@@ -217,7 +226,7 @@ const asSaved = (item: ChannelOrder['items'][number]) => ({
   unitPriceMyr: item.unitPriceMyr,
 });
 
-/** What must not change once an order is paid: its items, and on the website everything else too. */
+/** What must not change once an order is paid: its items, and on the website everything else too (the buyer apart). */
 function shape(
   order: { placedAt: Date; paidAt: Date | null; buyerPaidMyr: Decimal | null },
   items: { externalItemId: string; sellerSku: string; quantity: number; unitPriceMyr: Decimal }[],

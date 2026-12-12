@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { Secrets } from '../src/shared/secrets.js';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider, signed } from './support/fake-provider.js';
@@ -121,6 +122,51 @@ describe('a website order', () => {
       ['Buyer paid', '14.88', '14.88'],
       ['Gateway fee', '-0.45', '-0.45'],
       ['eSIM cost', '-2.48', '-9.92'],
+    ]);
+  });
+
+  it('is refused when sent again for another buyer, and keeps the first one', async () => {
+    const app = await start();
+    const first = await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-a', region: 'Selangor' } }).expect(200);
+
+    const other = await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-b', region: 'Penang' } }).expect(409);
+
+    expect(other.body.orderPage).toBeUndefined();
+    const kept = await db.orderBuyerPii.findFirstOrThrow();
+    expect(kept.buyerIdHash).toBe(app.app.get(Secrets).hashBuyerId('WEBSITE', 'buyer-a'));
+    expect((await db.order.findFirstOrThrow()).buyerRegion).toBe('Selangor');
+    // The first buyer's order, sent again, is still the same one, and so is an order sent without its buyer.
+    expect((await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-a', region: 'Selangor' } }).expect(200)).body).toEqual(first.body);
+    expect((await app.placeOrder(oneCard).expect(200)).body).toEqual(first.body);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(1); // one card, bought once
+    await app.notify(provider.issuedWebhook(provider.calls[0]!.idempotencyKey));
+    // Paid RM 14.88 once, less a 3% fee (0.4464); USD 2.48 x 4.00 for the card
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.label, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['Buyer paid', '14.88', '14.88'],
+      ['Gateway fee', '-0.45', '-0.45'],
+      ['eSIM cost', '-2.48', '-9.92'],
+    ]);
+  });
+
+  it('takes the first buyer it is sent with, and any buyer once their details are due to be deleted', async () => {
+    const app = await start();
+    await app.placeOrder(oneCard).expect(200);
+    await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-b' } }).expect(200);
+    await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-c' } }).expect(409);
+
+    app.clock.advance(90 * 24 * 60 * 60_000);
+    await app.placeOrder({ ...oneCard, buyer: { id: 'buyer-c' } }).expect(200);
+    expect((await db.orderBuyerPii.findFirstOrThrow()).buyerIdHash).toBe(app.app.get(Secrets).hashBuyerId('WEBSITE', 'buyer-b'));
+    await app.purchases();
+    expect(provider.calls).toHaveLength(1);
+    await app.notify(provider.issuedWebhook(provider.calls[0]!.idempotencyKey));
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.label, e.amountMyr.toFixed(2)])).toEqual([
+      ['Buyer paid', '14.88'],
+      ['Gateway fee', '-0.45'],
+      ['eSIM cost', '-9.92'],
     ]);
   });
 
