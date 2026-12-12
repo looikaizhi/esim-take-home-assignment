@@ -193,7 +193,7 @@ export class LazadaMarketplace implements MarketplaceAdapter {
   async fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]> {
     if (!(await this.order(shop, externalOrderId))) return [];
     const items = await this.items(shop, externalOrderId);
-    const statusOf = new Map(items.map((item) => [item.order_item_id, item.status]));
+    const itemOf = new Map(items.map((item) => [item.order_item_id, item]));
     const lines = (await this.reverseOrders(shop, { trade_order_id: externalOrderId })).flatMap((reverse) =>
       reverse.reverse_order_lines.map((line) => ({ ...line, request_type: reverse.request_type })),
     );
@@ -204,12 +204,16 @@ export class LazadaMarketplace implements MarketplaceAdapter {
       latest.set(line.trade_order_line_id, line.reverse_order_line_id);
     }
     const refunds: ChannelRefund[] = lines.map((line) => {
-      const isLatest = latest.get(line.trade_order_line_id) === line.reverse_order_line_id;
+      const item = latest.get(line.trade_order_line_id) === line.reverse_order_line_id ? itemOf.get(line.trade_order_line_id) : undefined;
+      // A cancelled item gets back what was paid for it, when its line does not say.
+      const cancelled = item?.status === 'canceled' ? item.paid_price : null;
       return {
         externalRefundId: line.reverse_order_line_id,
-        status: refundStatus(line.reverse_status, isLatest ? statusOf.get(line.trade_order_line_id) : undefined),
+        // The item's cancellation, read before this line existed: the same refund.
+        ...(item ? { replaces: cancellationOf(item.order_item_id) } : {}),
+        status: refundStatus(line.reverse_status, item?.status),
         reason: line.reason_text ?? line.reason_code ?? line.request_type ?? null,
-        totalMyr: line.refund_amount?.gt(0) ? line.refund_amount : null,
+        totalMyr: line.refund_amount?.gt(0) ? line.refund_amount : cancelled,
         requestedAt: line.return_order_line_gmt_create ? new Date(line.return_order_line_gmt_create) : this.clock.now(),
         items: [{ externalItemId: line.trade_order_line_id, quantity: 1 }],
       };
@@ -217,7 +221,7 @@ export class LazadaMarketplace implements MarketplaceAdapter {
     for (const item of items) {
       if (item.status !== 'canceled' || refunds.some((r) => r.items[0]!.externalItemId === item.order_item_id)) continue;
       refunds.push({
-        externalRefundId: `cancel-${item.order_item_id}`,
+        externalRefundId: cancellationOf(item.order_item_id),
         status: 'APPROVED',
         reason: item.reason || 'Cancelled',
         totalMyr: item.paid_price,
@@ -405,6 +409,9 @@ function channelOrder(order: LazadaOrder, items: LazadaItem[]): ChannelOrder {
 /** Statuses of a reverse order line, as Lazada's documents and pushes name them. */
 const APPROVED = ['CANCEL_SUCCESS', 'CANCEL_REFUND_ISSUED', 'REFUND_PENDING', 'REFUND_SUCCESS', 'RTW_REFUND_PENDING'];
 const REJECTED = ['REQUEST_REJECT', 'REQUEST_CANCEL', 'RTM_CANCELED', 'RTW_CANCELED', 'RTW_REJECT', 'REFUND_REJECTED'];
+
+/** Our id for the refund of an item Lazada cancelled, until a reverse order line says its own. */
+const cancellationOf = (orderItemId: string) => `cancel-${orderItemId}`;
 
 /**
  * A reverse order line as we follow it. Lazada decides. An item Lazada reports as returned or

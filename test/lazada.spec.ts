@@ -261,14 +261,14 @@ describe('a Lazada order', () => {
 
 describe('Lazada refunds and money', () => {
   const ORDER = '400100200300';
-  /** A reverse order of one line, for the order's first order item unless said. */
-  const reverse = (app: LazadaApp, requestType: string, status: string, cents: number, item = 0) =>
+  /** A reverse order of one line, RV1 with RL1 unless said, for the order's first order item unless said. */
+  const reverse = (app: LazadaApp, requestType: string, status: string, cents: number, item = 0, id = '1') =>
     lazada.putReverse(LZ1, {
-      reverse_order_id: 'RV1',
+      reverse_order_id: `RV${id}`,
       trade_order_id: ORDER,
       request_type: requestType,
       time: now(app),
-      lines: [{ reverse_order_line_id: 'RL1', trade_order_line_id: lineOf(ORDER, item), reverse_status: status, refund_amount: cents }],
+      lines: [{ reverse_order_line_id: `RL${id}`, trade_order_line_id: lineOf(ORDER, item), reverse_status: status, refund_amount: cents }],
     });
   let transactionNo = 0;
   const transaction = (app: LazadaApp, fee_name: string, amount: string, paid_status: LazadaTransaction['paid_status'] = 'Paid') =>
@@ -376,6 +376,84 @@ describe('Lazada refunds and money', () => {
       'Provider Refund USD 2.48 = 9.92',
     ]);
     expect(await profit(app)).toEqual(['7.54', 'settled']); // 2 x (14.88 - 1.19) - 3 x 9.92 + 9.92
+  });
+
+  it('1 of 3 cancelled, and its card confirmed, before its reverse order is read: the same one refund, 7.54', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 3, price: 14.88 }]);
+    await bringEsims(app);
+
+    // Lazada cancels the item, and an admin says which card it is for.
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 1)]));
+    expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED', 'DELIVERED']); // which card is for an admin to say
+    const cancelled = (await cardsOf(db))[1]!.id;
+    await app.admin.post(`refunds/${(await db.refundCase.findFirstOrThrow()).id}/confirm`, { cards: [cancelled] }).expect(204);
+    await app.providerRefunds.record((await db.refundItem.findFirstOrThrow({ where: { activeUnitId: { not: null } } })).id, '2.48');
+    // The cancellation's reverse order is read only later, twice, and without its amount.
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 0, 1), 10);
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 0, 1), 10);
+
+    const refunds = await db.refundCase.findMany({ include: { items: { where: { activeUnitId: { not: null } } } } });
+    expect(refunds.map((r) => [r.externalRefundId, r.status, r.buyerRefundMyr?.toFixed(2), r.items.map((i) => [i.esimUnitId, Boolean(i.pickedAt)])])).toEqual([
+      ['RL1', 'APPROVED', '14.88', [[cancelled, true]]],
+    ]);
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'delivered', [lineOf(ORDER, 0), lineOf(ORDER, 2)]));
+    for (let i = 0; i < 2; i++) {
+      transaction(app, 'Item Price Credit', '14.88');
+      transaction(app, 'Commission', '-1.19');
+    }
+    await settlements(app);
+
+    expect(await statuses()).toEqual(['DELIVERED', 'REFUNDED', 'DELIVERED']);
+    expect(provider.calls).toHaveLength(3);
+    expect(await ledger()).toEqual([
+      'Commission MYR -1.19 = -1.19',
+      'Commission MYR -1.19 = -1.19',
+      cost,
+      cost,
+      cost,
+      'Item Price Credit MYR 14.88 = 14.88',
+      'Item Price Credit MYR 14.88 = 14.88',
+      'Provider Refund USD 2.48 = 9.92',
+    ]);
+    expect(await profit(app)).toEqual(['7.54', 'settled']); // 2 x (14.88 - 1.19) - 3 x 9.92 + 9.92
+  });
+
+  it.each([
+    { quantity: 2, bought: 1, ledgerRows: [cost] },
+    { quantity: 3, bought: 2, ledgerRows: [cost, cost] },
+  ])('1 of $quantity cancelled before it is bought, its reverse order read later: $bought bought', async ({ quantity, bought, ledgerRows }) => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity, price: 14.88 }]);
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]));
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 0), 10);
+    await bringEsims(app);
+
+    expect(provider.calls).toHaveLength(bought);
+    // Held, not bought, until an admin confirms which card the refund is for.
+    expect(await statuses()).toEqual(['QUEUED', ...Array(bought).fill('DELIVERED')]);
+    expect((await db.refundCase.findMany()).map((r) => [r.externalRefundId, r.status])).toEqual([['RL1', 'APPROVED']]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect(await ledger()).toEqual(ledgerRows);
+  });
+
+  it('2 items cancelled one after the other, each with its reverse order read later: two refunds, of two cards', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 3, price: 14.88 }]);
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]));
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 1)]));
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 0, '1'), 10);
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 1, '2'), 10);
+    await bringEsims(app);
+
+    expect(provider.calls).toHaveLength(1);
+    expect(await statuses()).toEqual(['QUEUED', 'QUEUED', 'DELIVERED']);
+    expect((await db.refundCase.findMany({ orderBy: { externalRefundId: 'asc' } })).map((r) => [r.externalRefundId, r.status])).toEqual([
+      ['RL1', 'APPROVED'],
+      ['RL2', 'APPROVED'],
+    ]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(2);
+    expect(await ledger()).toEqual([cost]);
   });
 
   it('rejected, lets the card go on', async () => {

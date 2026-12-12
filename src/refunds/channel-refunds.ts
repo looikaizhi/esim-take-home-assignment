@@ -101,7 +101,7 @@ export class ChannelRefunds {
   private async follow(tx: Prisma.TransactionClient, order: OrderWithItems, refund: ChannelRefund): Promise<void> {
     const now = this.clock.now();
     const where = { orderId: order.id, externalRefundId: refund.externalRefundId };
-    const saved = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } });
+    const saved = (await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } })) ?? (await this.renameReplaced(tx, order.id, refund));
     const said = { status: refund.status, reason: refund.reason, buyerRefundMyr: refund.totalMyr };
     const sameTotal = saved?.buyerRefundMyr?.toFixed(2) === refund.totalMyr?.toFixed(2);
     if (refund.status === 'APPROVED' && (saved?.status !== 'APPROVED' || !sameTotal)) await reopenSettlement(tx, order.id);
@@ -127,6 +127,14 @@ export class ChannelRefunds {
     if (followed.count === 0) return;
     if (refund.status === 'REJECTED') await releaseCards(tx, { refundCaseId: saved.id }, now);
     else await this.hold(tx, order, saved.id, refund, saved.status === 'APPROVED');
+  }
+
+  /** Gives the refund this one replaces this one's id, with the cards it holds, and returns it. */
+  private async renameReplaced(tx: Prisma.TransactionClient, orderId: string, refund: ChannelRefund) {
+    if (!refund.replaces) return null;
+    const earlier = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: { orderId, externalRefundId: refund.replaces } } });
+    if (!earlier) return null;
+    return tx.refundCase.update({ where: { id: earlier.id }, data: { externalRefundId: refund.externalRefundId } });
   }
 
   /**
