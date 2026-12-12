@@ -39,7 +39,7 @@ export interface FakeProvider {
   options: FakeProviderOptions;
   /** eSIMs sold, by idempotency key. */
   readonly sales: Map<string, FakeSale>;
-  readonly createCalls: { idempotencyKey: string; productCode: string }[];
+  readonly createCalls: { idempotencyKey: string; channelOrderNo: string; productCode: string }[];
   readonly stats: { tokens: number; productPages: number };
   misbehave(...next: Misbehaviour[]): void;
   /** Calls with our current token get 2003 (expired) or 2004 (unknown), until a new token. */
@@ -133,7 +133,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
 
   async function create(body: Record<string, string>, reply: (answer: object, afterMs?: number) => void) {
     const { idempotencyKey = '', channelOrderNo = '', productCode = '' } = body;
-    createCalls.push({ idempotencyKey, productCode });
+    createCalls.push({ idempotencyKey, channelOrderNo, productCode });
     if (refuseNextWith4010.delete(idempotencyKey)) return reply(refuse('4010'));
     const misbehaviour = queue.shift();
     if (misbehaviour && typeof misbehaviour === 'object') {

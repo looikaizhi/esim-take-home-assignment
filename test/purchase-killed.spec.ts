@@ -99,6 +99,11 @@ async function afterAKilledPurchase(retried: Misbehaviour, takeOver: (taken: Tak
     await app.deliveries();
 
     expect(fake.sales.size).toBe(1);
+    for (const call of fake.createCalls) {
+      expect(call).toEqual({
+        idempotencyKey: attempt.idempotencyKey, channelOrderNo: attempt.channelOrderNo, productCode: attempt.productCode,
+      });
+    }
     expect(await db.providerOrder.count()).toBe(1);
     expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({
       id: attempt.id, status: 'ISSUED', iccid: sale.iccid, channelOrderNo: sale.channelOrderNo,
@@ -123,37 +128,44 @@ async function afterAKilledPurchase(retried: Misbehaviour, takeOver: (taken: Tak
 }
 
 it.each([
-  ['the lookup', 'lookup-first'],
-  ['the webhook', 'webhook-first'],
-])('a process killed after the provider sold the eSIM, the same key refused again: the next one looks it up and delivers it, %s answering first', async (_, mode) => {
-  // Refused with 4010: the next process has to look the order up.
-  await afterAKilledPurchase({ reply: { code: '5000', subCode: '4010' } }, async ({ app, fake, attempt, sale, issued }) => {
+  ['refused', 'lookup'],
+  ['refused', 'webhook'],
+  ['accepted', 'webhook'],
+] as const)('a process killed after the provider sold the eSIM, retry %s: with a lookup outstanding, the %s arrives first', async (retry, first) => {
+  const reply = retry === 'accepted' ? 'never-notify' : { reply: { code: '5000', subCode: '4010' } };
+  await afterAKilledPurchase(reply, async ({ app, fake, attempt, sale, issued }) => {
     const lookups: string[] = [];
     const lookedUp = signal();
     const lookupAnswer = signal();
+    await app.purchases();
+    expect(fake.createCalls).toHaveLength(1); // not before the 2 minutes are up
+    app.clock.advance(2 * MINUTE);
+    if (retry === 'accepted') {
+      await app.purchases();
+      expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({ status: 'SUBMITTED', providerOrderNo: sale.orderNo });
+      app.clock.advance(10 * MINUTE);
+    }
     fake.options.beforeLookupReply = async (channelOrderNo) => {
       lookups.push(channelOrderNo);
       lookedUp.release();
       await lookupAnswer.reached;
     };
-    await app.purchases();
-    expect(fake.createCalls).toHaveLength(1); // not before the 2 minutes are up
-    app.clock.advance(2 * MINUTE);
     const takeover = app.purchases();
     try {
       await Promise.race([lookedUp.reached, takeover]);
       expect(lookups).toEqual([attempt.channelOrderNo]);
-      expect((await cardsOf(db))[0]!.status).toBe('PURCHASING');
-      if (mode === 'webhook-first') {
+      expect((await cardsOf(db))[0]).toMatchObject({ status: 'PURCHASING', iccid: null });
+      if (first === 'webhook') {
         await app.notify(issued);
-        expect((await cardsOf(db))[0]!.iccid).toBe(sale.iccid);
+        expect((await cardsOf(db))[0]).toMatchObject({ status: 'ISSUED', iccid: sale.iccid });
+        expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(1);
       }
     } finally {
       lookupAnswer.release();
       await takeover;
     }
     expect((await cardsOf(db))[0]!.iccid).toBe(sale.iccid);
-    if (mode === 'lookup-first') await app.notify(issued);
+    if (first === 'lookup') await app.notify(issued);
     await app.deliveries();
 
     expect(fake.createCalls.map((c) => c.idempotencyKey)).toEqual([attempt.idempotencyKey, attempt.idempotencyKey]);
