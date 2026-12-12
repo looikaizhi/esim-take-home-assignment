@@ -100,8 +100,9 @@ export class FakeProvider extends ProviderGateway {
     return webhooks.failed(idempotencyKey, code, providerSecret);
   }
 
-  orderStatusWebhook(idempotencyKey: string, status: string, at: string): string {
-    return webhooks.orderStatus(this.sale(idempotencyKey), status, at, providerSecret);
+  /** About the eSIM of this purchase, or of each of these. */
+  orderStatusWebhook(idempotencyKeys: string | string[], status: string, at: string): string {
+    return webhooks.orderStatus([idempotencyKeys].flat().map((key) => this.sale(key)), status, at, providerSecret);
   }
 
   profileWebhook(idempotencyKey: string, state: string, at: string): string {

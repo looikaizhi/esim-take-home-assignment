@@ -29,20 +29,22 @@ export class ProviderEventsJob implements BackgroundJob, OnModuleInit {
   runOnce(): Promise<void> {
     return processDueEvents(this.database, this.clock, this.logger, ['PROVIDER'], async (event) => {
       const providerEvent = parseProviderEvent(event.payload);
-      await this.database.$transaction(async (tx) => {
+      const notYet = await this.database.$transaction(async (tx) => {
         const now = this.clock.now();
         switch (providerEvent.kind) {
           case 'esim-issued':
             await recordIssuedEsim(tx, { idempotencyKey: providerEvent.idempotencyKey }, providerEvent.providerOrderNo, providerEvent.esim, now);
-            break;
+            return [];
           case 'issue-failed':
             // Final, even for a key whose earlier answer we never got.
             await failAttempt(tx, { idempotencyKey: providerEvent.idempotencyKey }, providerEvent.code, now, this.config.pricing.usdToMyr);
-            break;
+            return [];
           default:
-            await recordCardStatus(tx, providerEvent.kind, providerEvent.changes);
+            return recordCardStatus(tx, providerEvent.kind, providerEvent.changes);
         }
       });
+      // The cards it is about that have their eSIMs keep what it says; the event comes again for the rest.
+      if (notYet.length > 0) throw new Error(`No card has ICCID ${notYet.join(', ')} yet`);
     });
   }
 }

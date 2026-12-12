@@ -48,7 +48,8 @@ export const webhooks = {
     );
   },
 
-  orderStatus(sale: FakeSale, orderStatus: string, statusChangeTime: string, secret: string): string {
+  /** One webhook about each of these eSIMs: the provider sends a list. */
+  orderStatus(sales: FakeSale[], orderStatus: string, statusChangeTime: string, secret: string): string {
     return signBody(
       {
         code: '0000',
@@ -57,9 +58,7 @@ export const webhooks = {
         data: {
           eventType: 5,
           businessType: 'ESIM',
-          data: [
-            { orderNo: sale.orderNo, channelOrderNo: sale.channelOrderNo, iccid: sale.iccid, orderStatus, statusChangeTime },
-          ],
+          data: sales.map((sale) => ({ orderNo: sale.orderNo, channelOrderNo: sale.channelOrderNo, iccid: sale.iccid, orderStatus, statusChangeTime })),
         },
       },
       secret,

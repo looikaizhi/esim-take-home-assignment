@@ -2,23 +2,25 @@ import type { Prisma } from '../generated/prisma/client.js';
 import type { StatusChange } from '../provider/provider-events.js';
 
 /**
- * Records what the provider says about a card's eSIM: its profile state or its order status. A
- * status older than the one recorded changes nothing. A card whose eSIM has not reached us yet
- * throws, so that the event is tried again later.
+ * Records what the provider says about cards' eSIMs: their profile state or their order status. A
+ * status older than the one recorded changes nothing, so recording one again is harmless. Returns
+ * the ICCIDs of eSIMs that have not reached us yet, for the event to be tried again later.
  */
 export async function recordCardStatus(
   tx: Prisma.TransactionClient,
   kind: 'profile-changed' | 'order-status-changed',
   changes: StatusChange[],
-): Promise<void> {
+): Promise<string[]> {
+  const notYet: string[] = [];
   for (const change of changes) {
     const card = await tx.esimUnit.findUnique({ where: { iccid: change.iccid } });
     if (!card) {
       const extra = await tx.providerOrder.findFirst({
         where: { OR: [{ iccid: change.iccid }, { providerOrderNo: { in: change.providerOrderNos } }], status: 'EXTRA' },
       });
-      if (extra) continue; // an extra eSIM belongs to no card
-      throw new Error(`No card has ICCID ${change.iccid} yet`);
+      // An extra eSIM belongs to no card.
+      if (!extra) notYet.push(change.iccid);
+      continue;
     }
     if (kind === 'profile-changed') {
       await tx.esimUnit.updateMany({
@@ -32,4 +34,5 @@ export async function recordCardStatus(
       });
     }
   }
+  return notYet;
 }

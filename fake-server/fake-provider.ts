@@ -234,7 +234,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     const sale = [...sales.values()].find((s) => s.iccid === iccid);
     if (!sale) throw new Error(`The fake provider sold no eSIM ${iccid}`);
     sale.status = status;
-    await send(webhooks.orderStatus(sale, status, new Date().toISOString().replace(/\.\d+Z$/, 'Z'), options.secret));
+    await send(webhooks.orderStatus([sale], status, new Date().toISOString().replace(/\.\d+Z$/, 'Z'), options.secret));
   }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {

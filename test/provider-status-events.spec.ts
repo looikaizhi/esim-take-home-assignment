@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
-import { cardsOf, MINUTE, oneCard, startFlow } from './support/flow.js';
+import { cardsOf, MINUTE, oneCard, startFlow, twoCards } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
 
 const db = useTestDatabase();
@@ -64,6 +64,27 @@ describe('provider status webhooks', () => {
     await app.events();
 
     expect((await statuses()).slice(0, 2)).toEqual(['NOTACTIVE', '2026-01-15T04:00:06.000Z']);
+    expect(await db.inboundEvent.count({ where: { processedAt: null } })).toBe(0);
+  });
+
+  it('record each card they are about at once, and try again later only for one whose eSIM has not come yet', async () => {
+    const app = await startFlow(provider);
+    await app.placeOrder(twoCards).expect(200);
+    await app.purchases();
+    const [first, second] = provider.calls.map((call) => call.idempotencyKey);
+    await app.notify(provider.issuedWebhook(first!));
+    const used = async () => (await cardsOf(db)).map((c) => c.providerOrderStatus);
+
+    // One webhook about both cards: the second card's eSIM has not reached us.
+    await app.notify(provider.orderStatusWebhook([first!, second!], 'INUSE', '2026-01-16T10:00:00Z'));
+    expect(await used()).toEqual(['INUSE', null]);
+    expect(await db.inboundEvent.count({ where: { processedAt: null, nextRunAt: { not: null } } })).toBe(1);
+
+    await app.notify(provider.issuedWebhook(second!));
+    app.clock.advance(MINUTE);
+    await app.events();
+    expect(await used()).toEqual(['INUSE', 'INUSE']);
+    expect(provider.calls).toHaveLength(2);
     expect(await db.inboundEvent.count({ where: { processedAt: null } })).toBe(0);
   });
 
