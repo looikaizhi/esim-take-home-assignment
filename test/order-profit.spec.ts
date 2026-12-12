@@ -495,6 +495,30 @@ describe('a refund after settlement', () => {
     expect(await escrow()).toEqual([['Escrow', '-1.00']]);
   });
 
+  it('is estimated again when figures read after it settled come to more than the buyer kept, until 30 days have passed', async () => {
+    const app = await start();
+    await settled(app);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '0.00']]);
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+    await nextDay(app); // the same figures again: still settled
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+
+    // The platform reports the figures from before the refund again: RM 54.00 of the RM 0.00 the buyer kept.
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '54.00']]);
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']); // (60 - 60) less fees - 40
+    expect(provider.calls).toHaveLength(1);
+    expect(sorted((await profit(app))!.entries.map(row))).toEqual(sorted([cost, channel('Escrow', '54.00')]));
+    expect((await db.order.findFirstOrThrow()).reviewNote).toMatch(/more money than the buyer kept/); // for an admin to look at
+
+    // Correct after all, as a platform-funded voucher would make them: they count once 30 days have passed.
+    app.clock.advance(28 * DAY);
+    await app.settlements();
+    expect(await shown(app)).toEqual(['14.00', 'settled']); // 54 - 40
+  });
+
   it('is settled on figures that never changed, once 30 days have passed', async () => {
     const app = await start();
     await settled(app);

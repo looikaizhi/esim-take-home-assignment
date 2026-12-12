@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { Marketplaces } from '../channels/marketplace.js';
+import { flagForReview } from '../orders/flag-for-review.js';
 import { lockOrder } from '../orders/lock-order.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
@@ -114,27 +115,32 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
         });
       }
       const { settledAt } = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
-      if (complete && !settledAt && (await this.refundNotCountedYet(tx, orderId, entries, before, await saved()))) return;
+      // Figures no different from the last ones read are doubted only until they settle the order.
+      const unchanged = !settledAt && before !== '' && before === (await saved());
+      const settles = complete && !(await this.refundNotCountedYet(tx, orderId, entries, unchanged));
+      if (complete && !settles && settledAt) {
+        await flagForReview(tx, orderId, 'After a refund, the platform now reports more money than the buyer kept: the profit is estimated until 30 days after the refund');
+      }
       await tx.order.update({
         where: { id: orderId },
-        data: { settledAt: complete ? (settledAt ?? this.clock.now()) : null },
+        data: { settledAt: settles ? (settledAt ?? this.clock.now()) : null },
       });
     });
   }
 
   /**
-   * After a refund approved lately, figures the same as the last ones read, or that come to more
-   * than the buyer kept, may be from before the platform counted it.
+   * After a refund approved lately, figures unchanged since the last reading, or that come to more
+   * than the buyer kept, may be from before the platform counted it. The order is not settled on
+   * them, and one settled already is estimated again.
    */
   private async refundNotCountedYet(
     tx: Prisma.TransactionClient,
     orderId: string,
     entries: ChannelSettlement['entries'],
-    before: string,
-    after: string,
+    unchanged: boolean,
   ): Promise<boolean> {
     if ((await tx.refundCase.count({ where: { orderId, ...this.lately() } })) === 0) return false;
-    if (before !== '' && before === after) return true;
+    if (unchanged) return true;
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: keptData });
     const net = entries.reduce((sum, { amountMyr }) => sum.plus(amountMyr), new Decimal(0));
     return net.gt(keptFromBuyer(order));
