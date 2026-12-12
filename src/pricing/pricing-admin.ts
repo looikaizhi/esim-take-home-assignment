@@ -5,6 +5,7 @@ import { parseMoney, type Decimal } from '../shared/money.js';
 import { planPrices, priceProblems, type Approvals, type PlannedPrice } from './price-plan.js';
 import { PricePublisher } from './price-publisher.js';
 import { targetPriceMyr } from './target-price.js';
+import { lockListing } from './lock-listing.js';
 
 /** An admin asked for a price that is none, or that its channel refuses. */
 export class PriceRefused extends Error {}
@@ -29,30 +30,45 @@ export class PricingAdmin {
   async setOverride(variationId: string, priceMyr: string | null): Promise<void> {
     const price = priceMyr === null ? null : amountOrRefuse(priceMyr);
     if (price && !price.gt(0)) throw new PriceRefused('A price must be more than 0');
-    const variation = await this.database.listingVariation.findUniqueOrThrow({
-      where: { id: variationId },
-      include: { listing: { include: { shop: true, variations: { include: { product: true } } } } },
+    // Checked and saved holding the listing, so that two admins' prices are checked one after the other.
+    const { variation, approved } = await this.database.$transaction(async (tx) => {
+      const { listingId } = await tx.listingVariation.findUniqueOrThrow({ where: { id: variationId }, select: { listingId: true } });
+      await lockListing(tx, listingId);
+      const variation = await tx.listingVariation.findUniqueOrThrow({
+        where: { id: variationId },
+        include: { listing: { include: { shop: true, variations: { include: { product: true } } } } },
+      });
+      const { listing } = variation;
+      const withOverride = listing.variations.map((v) => (v.id === variationId ? { ...v, priceOverrideMyr: price } : v));
+      const { product } = listing.variations.find((v) => v.id === variationId)!;
+      const approved: Approvals = new Map(price === null ? [[variationId, targetPriceMyr(product.netPriceUsd, null, this.config.pricing)]] : []);
+      const problemsOf = (prices: PlannedPrice[]) => priceProblems(listing.shop.channel, listing.code, prices);
+      const problems = problemsOf(planPrices(withOverride, this.config.pricing, approved));
+      const isPaused = problemsOf(planPrices(listing.variations, this.config.pricing)).length > 0;
+      if (problems.length > 0 && !isPaused) throw new PriceRefused(problems.join('; '));
+      await tx.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: price } });
+      return { variation, approved };
     });
     const { listing } = variation;
-    const withOverride = listing.variations.map((v) => (v.id === variationId ? { ...v, priceOverrideMyr: price } : v));
-    const { product } = listing.variations.find((v) => v.id === variationId)!;
-    const approved: Approvals = new Map(price === null ? [[variationId, targetPriceMyr(product.netPriceUsd, null, this.config.pricing)]] : []);
-    const problemsOf = (prices: PlannedPrice[]) => priceProblems(listing.shop.channel, listing.code, prices);
-    const problems = problemsOf(planPrices(withOverride, this.config.pricing, approved));
-    const isPaused = problemsOf(planPrices(listing.variations, this.config.pricing)).length > 0;
-    if (problems.length > 0 && !isPaused) throw new PriceRefused(problems.join('; '));
-
-    await this.database.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: price } });
     const published = await this.publisher.publishPrices(listing.id, approved);
     const why = published.pushError ?? published.problems[0] ?? (published.changedSinceApproval.length > 0 ? 'it has changed again, look at it first' : null);
     if (price === null && why) {
-      // Left like this it would wait for approval, as if its cost had changed. Unless another admin
-      // set a price while this one waited its turn: that one stands.
-      await this.database.listingVariation.updateMany({
-        where: { id: variationId, priceOverrideMyr: null },
-        data: { priceOverrideMyr: variation.priceOverrideMyr },
+      // Left like this it would wait for approval, as if its cost had changed: it gets its old price
+      // back, checked as any price set, unless another admin set one while this one waited its turn.
+      const restored = await this.database.$transaction(async (tx) => {
+        await lockListing(tx, listing.id);
+        const variations = await tx.listingVariation.findMany({ where: { listingId: listing.id }, include: { product: true } });
+        if (variations.find((v) => v.id === variationId)!.priceOverrideMyr !== null) return true;
+        const back = variations.map((v) => (v.id === variationId ? { ...v, priceOverrideMyr: variation.priceOverrideMyr } : v));
+        if (priceProblems(listing.shop.channel, listing.code, planPrices(back, this.config.pricing)).length > 0) return false;
+        await tx.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: variation.priceOverrideMyr } });
+        return true;
       });
-      throw new PriceRefused(`It keeps its price, as the default one could not be published: ${why}`);
+      throw new PriceRefused(
+        restored
+          ? `It keeps its price, as the default one could not be published: ${why}`
+          : `The default price could not be published (${why}), and its old one would now break the listing's limits: it waits for approval`,
+      );
     }
   }
 

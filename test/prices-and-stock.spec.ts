@@ -188,6 +188,22 @@ describe('prices', () => {
     await expect(app.pricing.setOverride(threeGb, '46.205')).rejects.toThrow('more than 2 decimal places');
   });
 
+  it("set by two admins at once are checked one after the other, so that together they never break Shopee's 7x", async () => {
+    const app = await start();
+    await app.publish();
+    const threeGb = await variation('SP1-CN-DAY-3GB-03D');
+    const [lowest] = await db.listingVariation.findMany({ where: { listingId: threeGb.listingId }, orderBy: { publishedPriceMyr: 'asc' } });
+    expect(lowest!.publishedPriceMyr?.toFixed(2)).toBe('6.60');
+
+    // Each alone keeps the listing within 7x: 29.64 / 5.00, and 46.20 / 6.60. Together, 46.20 / 5.00 would be 9.24x.
+    const results = await Promise.allSettled([app.pricing.setOverride(lowest!.id, '5.00'), app.pricing.setOverride(threeGb.id, '46.20')]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: expect.any(PriceRefused) });
+    const overrides = (await db.listingVariation.findMany({ where: { listingId: threeGb.listingId, priceOverrideMyr: { not: null } } })).map((v) => v.priceOverrideMyr!.toFixed(2));
+    expect(overrides).toHaveLength(1);
+  });
+
   it('stop for a whole listing when a cost change would break 7x, and the admin is told', async () => {
     const app = await start();
     await app.publish();
