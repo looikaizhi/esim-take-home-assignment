@@ -9,9 +9,17 @@ import { planPrices, priceProblems } from './price-plan.js';
  * Sends a listing's prices and stock to its channel, and records them as what buyers see only
  * once the channel has taken them. A push that fails is kept as pushError and tried again by the
  * next run; one that dies halfway is simply sent again.
+ *
+ * The pushes of one listing go one at a time, each planned once the one before is answered:
+ * otherwise an earlier answer could record an old price over a newer one, a push could be skipped
+ * because the price before it was not recorded yet, or the channel could take two pushes in the
+ * other order. This holds within one process, which is how the system runs.
  */
 @Injectable()
 export class PricePublisher {
+  /** Per listing, the last push queued: the next one starts once it is over. */
+  private readonly queued = new Map<string, Promise<unknown>>();
+
   constructor(
     private readonly database: Database,
     private readonly config: Config,
@@ -22,7 +30,26 @@ export class PricePublisher {
    * Publishes the listing's planned prices in one call, unless they would break the channel's
    * limit: then nothing of the listing is published. Returns what stopped it, if anything.
    */
-  async publishPrices(listingId: string, approved: ReadonlySet<string> = new Set()): Promise<PublishResult> {
+  publishPrices(listingId: string, approved: ReadonlySet<string> = new Set()): Promise<PublishResult> {
+    return this.inTurn(listingId, () => this.pushPrices(listingId, approved));
+  }
+
+  /** In stock while the provider sells its product. Returns why the channel did not take it, if so. */
+  publishStock(listingId: string): Promise<string | null> {
+    return this.inTurn(listingId, () => this.pushStock(listingId));
+  }
+
+  private inTurn<T>(listingId: string, push: () => Promise<T>): Promise<T> {
+    const turn = (this.queued.get(listingId) ?? Promise.resolve()).then(push);
+    const settled = turn.catch(() => undefined);
+    this.queued.set(listingId, settled);
+    void settled.then(() => {
+      if (this.queued.get(listingId) === settled) this.queued.delete(listingId);
+    });
+    return turn;
+  }
+
+  private async pushPrices(listingId: string, approved: ReadonlySet<string>): Promise<PublishResult> {
     const listing = await this.database.listing.findUniqueOrThrow({
       where: { id: listingId },
       include: { shop: true, variations: { include: { product: true }, orderBy: { sku: 'asc' } } },
@@ -57,8 +84,7 @@ export class PricePublisher {
     return { problems: [], pushError: null };
   }
 
-  /** In stock while the provider sells its product. Returns why the channel did not take it, if so. */
-  async publishStock(listingId: string): Promise<string | null> {
+  private async pushStock(listingId: string): Promise<string | null> {
     let stockError: string | null = null;
     const listing = await this.database.listing.findUniqueOrThrow({
       where: { id: listingId },

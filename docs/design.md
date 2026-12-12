@@ -128,6 +128,8 @@ Why it has this shape:
 
 Prices go out one listing per call, so a half-finished update cannot break the 7× limit.
 
+The pushes of one listing, its prices and its stock, go one at a time, each planned once the one before is answered. Two admins, or an admin and the job, can otherwise leave `publishedPriceMyr` at an older price than the platform's, or the platform at an older price than `publishedPriceMyr`; the job would never notice the second. The queue is in memory, which holds because there is one process. Not covered: a push we gave up on after its timeout that the platform still applies later; that would need reading the platform's prices back.
+
 **Product sync** runs daily. If the provider stops selling a product, its variations go out of stock and the listing stays. Products are marked inactive only after every page has been read successfully.
 
 ## 6. Order intake

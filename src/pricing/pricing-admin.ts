@@ -44,8 +44,12 @@ export class PricingAdmin {
     const published = await this.publisher.publishPrices(listing.id, approved);
     const why = published.pushError ?? published.problems[0];
     if (price === null && why) {
-      // Left like this it would wait for approval, as if its cost had changed.
-      await this.database.listingVariation.update({ where: { id: variationId }, data: { priceOverrideMyr: variation.priceOverrideMyr } });
+      // Left like this it would wait for approval, as if its cost had changed. Unless another admin
+      // set a price while this one waited its turn: that one stands.
+      await this.database.listingVariation.updateMany({
+        where: { id: variationId, priceOverrideMyr: null },
+        data: { priceOverrideMyr: variation.priceOverrideMyr },
+      });
       throw new PriceRefused(`It keeps its price, as the default one could not be published: ${why}`);
     }
   }

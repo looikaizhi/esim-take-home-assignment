@@ -8,6 +8,7 @@ import { catalogueOf, seedProducts, shortTrip } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
 import { MINUTE, startFlow } from './support/flow.js';
+import type { InMemoryMarketplace } from './support/in-memory-marketplace.js';
 import { assertInvariants } from './support/invariants.js';
 
 const db = useTestDatabase();
@@ -315,5 +316,118 @@ describe('stock', () => {
 
     expect(await db.listingVariation.count({ where: { productCode: 'NEW-CN-2GB-1D' } })).toBe(4);
     expect((await app.issues()).filter((i) => i.kind === 'paused').map((i) => i.shopCode)).toEqual(['SP1']);
+  });
+});
+
+describe('prices pushed at the same time', () => {
+  const SKU = 'SP1-CN-DAY-1GB-03D';
+
+  /**
+   * The platform takes the first push of this listing to SP1 at once, but its answer waits until
+   * released: the push is still in flight for us. Every push is logged, with when it was answered.
+   */
+  function holdFirstPush(shopee: InMemoryMarketplace) {
+    const push = shopee.pushPrices.bind(shopee);
+    const log: string[] = [];
+    let arrived!: () => void;
+    let release!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let held = false;
+    shopee.pushPrices = async (shop, listing, prices) => {
+      await push(shop, listing, prices);
+      if (shop.code !== 'SP1' || listing.code !== LISTING) return;
+      const price = prices.find((p) => p.sku === SKU)!.priceMyr.toFixed(2);
+      log.push(`sent ${price}`);
+      if (!held) {
+        held = true;
+        arrived();
+        await released;
+      }
+      log.push(`answered ${price}`);
+    };
+    return { reached, release, log };
+  }
+
+  /** The price SP1's buyers see now: the last one the platform took. */
+  const onPlatform = (shopee: InMemoryMarketplace) =>
+    pushes(shopee, 'SP1').flatMap((p) => p.prices.filter(([sku]) => sku === SKU).map(([, price]) => price)).at(-1);
+
+  /** Waits until this admin's price is saved, then gives its call time to finish, which it must not: it waits its turn. */
+  async function waiting(call: Promise<unknown>, priceMyr: string | null) {
+    await vi.waitFor(async () => expect((await variation(SKU)).priceOverrideMyr?.toFixed(2) ?? null).toBe(priceMyr));
+    const later = new Promise((resolve) => setTimeout(() => resolve('waiting'), 100));
+    expect(await Promise.race([call.then(() => 'finished', () => 'finished'), later])).toBe('waiting');
+  }
+
+  it.each([
+    ['a second price', '18.00', '18.00'],
+    ['going back to the default', null, '14.88'],
+  ])('end at the later one when an admin sets %s while the earlier push is unanswered', async (_, second, expected) => {
+    const app = await start();
+    await app.publish();
+    const { id } = await variation(SKU);
+    const held = holdFirstPush(app.shopee);
+
+    const first = app.pricing.setOverride(id, '16.00');
+    await held.reached;
+    const later = app.pricing.setOverride(id, second);
+    await waiting(later, second);
+    expect(held.log).toEqual(['sent 16.00']); // the later push waits for the earlier answer
+    held.release();
+    await Promise.all([first, later]);
+
+    expect(held.log).toEqual(['sent 16.00', 'answered 16.00', `sent ${expected}`, `answered ${expected}`]);
+    expect([await published(SKU), onPlatform(app.shopee)]).toEqual([[expected], expected]);
+    await app.publish(); // nothing left to send
+    expect(held.log).toHaveLength(4);
+    expect([await published(SKU), onPlatform(app.shopee)]).toEqual([[expected], expected]);
+  });
+
+  it("end at the admin's price when it is set while the publish job's push is unanswered", async () => {
+    const app = await start();
+    const { id } = await variation(SKU);
+    const held = holdFirstPush(app.shopee);
+
+    const job = app.publish();
+    await held.reached;
+    const admin = app.pricing.setOverride(id, '16.00');
+    await waiting(admin, '16.00');
+    expect(held.log).toEqual(['sent 14.88']);
+    held.release();
+    await Promise.all([job, admin]);
+
+    expect(held.log).toEqual(['sent 14.88', 'answered 14.88', 'sent 16.00', 'answered 16.00']);
+    expect([await published(SKU), onPlatform(app.shopee)]).toEqual([['16.00'], '16.00']);
+    await app.publish(); // nothing left to send
+    expect(held.log).toHaveLength(4);
+  });
+
+  it("keep another admin's price when going back to the default fails while it waits its turn", async () => {
+    const app = await start();
+    await app.publish();
+    const { id } = await variation(SKU);
+    await app.pricing.setOverride(id, '16.00');
+    const held = holdFirstPush(app.shopee);
+    const push = app.shopee.pushPrices.bind(app.shopee);
+    let sent = 0;
+    app.shopee.pushPrices = async (shop, listing, prices) => {
+      if (shop.code === 'SP1' && listing.code === LISTING && ++sent === 2) throw new Error('Rate limited');
+      return push(shop, listing, prices);
+    };
+
+    const first = app.pricing.setOverride(id, '17.00');
+    await held.reached;
+    const toDefault = app.pricing.setOverride(id, null);
+    await waiting(toDefault, null);
+    const other = app.pricing.setOverride(id, '18.00'); // saved before going back to the default has its turn
+    await waiting(other, '18.00');
+    held.release();
+    await first;
+    await expect(toDefault).rejects.toThrow(PriceRefused);
+    await other;
+
+    expect((await variation(SKU)).priceOverrideMyr?.toFixed(2)).toBe('18.00');
+    expect([await published(SKU), onPlatform(app.shopee)]).toEqual([['18.00'], '18.00']);
   });
 });
