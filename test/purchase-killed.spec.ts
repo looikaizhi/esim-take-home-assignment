@@ -3,8 +3,9 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
-import { startFakeProvider } from '../fake-server/fake-provider.js';
-import { webhooks } from '../fake-server/provider-webhooks.js';
+import { startFakeProvider, type FakeProvider, type Misbehaviour } from '../fake-server/fake-provider.js';
+import { webhooks, type FakeSale } from '../fake-server/provider-webhooks.js';
+import type { ProviderOrder } from '../src/generated/prisma/client.js';
 import { HttpProviderGateway } from '../src/provider/http-provider.js';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
@@ -39,10 +40,21 @@ beforeAll(() => {
   return cleanup;
 }, 30_000);
 
-it.each([
-  ['the lookup', 'lookup-first'],
-  ['the webhook', 'webhook-first'],
-])('a process killed after the provider sold the eSIM: the next one buys none again and delivers it, %s answering first', async (_, mode) => {
+interface Takeover {
+  app: Awaited<ReturnType<typeof startFlow>>;
+  fake: FakeProvider;
+  attempt: ProviderOrder;
+  sale: FakeSale;
+  issued: ReturnType<typeof webhooks.issued>;
+}
+
+/**
+ * A website order is placed, and a worker process buying its card is killed once the provider
+ * has sold the eSIM but before it answers. `takeOver` then runs in a new process, on the same
+ * database, against a provider that answers the same key tried again with `retried` and sends no
+ * webhook by itself. Whatever the order of events, there is one eSIM, bought once, delivered.
+ */
+async function afterAKilledPurchase(retried: Misbehaviour, takeOver: (taken: Takeover) => Promise<void>) {
   await seedChina(db);
   const sold = signal();
   const answer = signal();
@@ -53,8 +65,7 @@ it.each([
       await answer.reached;
     },
   });
-  // No webhook by itself, and the same key is refused when tried again: the next process has to look the order up.
-  fake.misbehave('never-notify', { reply: { code: '5000', subCode: '4010' } });
+  fake.misbehave('never-notify', retried);
   try {
     const gateway = new HttpProviderGateway({ baseUrl: fake.url, accountId: 'TEST', secret: providerSecret, timeoutMs: 30_000 });
     const intake = await startFlow(gateway);
@@ -65,7 +76,7 @@ it.each([
       await Promise.race([sold.reached, exit]);
       expect(fake.sales.size).toBe(1);
       const card = (await cardsOf(db))[0]!;
-      expect(card.status).toBe('PURCHASING');
+      expect(card).toMatchObject({ status: 'PURCHASING', iccid: null });
       expect(card.attempts[0]).toMatchObject({ status: 'PENDING', tries: 1, providerOrderNo: null });
       expect(child.kill('SIGKILL')).toBe(true);
       expect(await exit).toEqual([null, 'SIGKILL']);
@@ -83,6 +94,40 @@ it.each([
     const sale = fake.sales.get(attempt.idempotencyKey)!;
     expect(sale.channelOrderNo).toBe(attempt.channelOrderNo);
     const issued = webhooks.issued(sale, providerSecret);
+    await takeOver({ app, fake, attempt, sale, issued });
+    await app.notify(issued); // the same webhook again
+    await app.deliveries();
+
+    expect(fake.sales.size).toBe(1);
+    expect(await db.providerOrder.count()).toBe(1);
+    expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({
+      id: attempt.id, status: 'ISSUED', iccid: sale.iccid, channelOrderNo: sale.channelOrderNo,
+    });
+    expect(await db.inboundEvent.count({ where: { source: 'PROVIDER' } })).toBe(1);
+    // RM 14.88 paid, less 3% gateway fee (0.4464, so 0.45), less USD 2.48 x 4.00 for the one eSIM
+    const order = await db.order.findFirstOrThrow();
+    const ledger = await db.financeEntry.findMany({ orderBy: { ref: 'asc' } });
+    expect(ledger.map((e) => [e.ref, e.amountMyr.toFixed(2)])).toEqual([
+      [`buyer-paid:${order.id}`, '14.88'],
+      [`esim-cost:${attempt.id}`, '-9.92'],
+      [`gateway-fee:${order.id}`, '-0.45'],
+    ]);
+    expect((await cardsOf(db))[0]).toMatchObject({ status: 'DELIVERED', iccid: sale.iccid });
+    const page = await app.orderPage(body.orderPage).expect(200);
+    expect(page.body.cards).toMatchObject([{ status: 'ready', iccid: sale.iccid, lpa: sale.lpa }]);
+    await assertInvariants(db, fake);
+  } finally {
+    answer.release();
+    await fake.close();
+  }
+}
+
+it.each([
+  ['the lookup', 'lookup-first'],
+  ['the webhook', 'webhook-first'],
+])('a process killed after the provider sold the eSIM, the same key refused again: the next one looks it up and delivers it, %s answering first', async (_, mode) => {
+  // Refused with 4010: the next process has to look the order up.
+  await afterAKilledPurchase({ reply: { code: '5000', subCode: '4010' } }, async ({ app, fake, attempt, sale, issued }) => {
     const lookups: string[] = [];
     const lookedUp = signal();
     const lookupAnswer = signal();
@@ -110,30 +155,42 @@ it.each([
     expect((await cardsOf(db))[0]!.iccid).toBe(sale.iccid);
     if (mode === 'lookup-first') await app.notify(issued);
     await app.deliveries();
-    await app.notify(issued); // the same webhook again
-    await app.deliveries();
 
-    expect(fake.sales.size).toBe(1);
     expect(fake.createCalls.map((c) => c.idempotencyKey)).toEqual([attempt.idempotencyKey, attempt.idempotencyKey]);
-    expect(await db.providerOrder.count()).toBe(1);
-    expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({
-      id: attempt.id, status: 'ISSUED', iccid: sale.iccid, tries: 2, channelOrderNo: sale.channelOrderNo,
-    });
-    expect(await db.inboundEvent.count({ where: { source: 'PROVIDER' } })).toBe(1);
-    // RM 14.88 paid, less 3% gateway fee (0.4464, so 0.45), less USD 2.48 x 4.00 for the one eSIM
-    const order = await db.order.findFirstOrThrow();
-    const ledger = await db.financeEntry.findMany({ orderBy: { ref: 'asc' } });
-    expect(ledger.map((e) => [e.ref, e.amountMyr.toFixed(2)])).toEqual([
-      [`buyer-paid:${order.id}`, '14.88'],
-      [`esim-cost:${attempt.id}`, '-9.92'],
-      [`gateway-fee:${order.id}`, '-0.45'],
-    ]);
-    expect((await cardsOf(db))[0]).toMatchObject({ status: 'DELIVERED', iccid: sale.iccid });
-    const page = await app.orderPage(body.orderPage).expect(200);
-    expect(page.body.cards).toMatchObject([{ status: 'ready', iccid: sale.iccid, lpa: sale.lpa }]);
-    await assertInvariants(db, fake);
-  } finally {
-    answer.release();
-    await fake.close();
-  }
+    expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({ tries: 2 });
+  });
+}, 30_000);
+
+it.each([
+  ['the lookup 10 minutes later', 'lookup-first'],
+  ['the webhook', 'webhook-first'],
+  ['the webhook, before any retry,', 'webhook-before-retry'],
+])('a process killed after the provider sold the eSIM, the same key accepted again: the next one delivers it, %s coming first', async (_, mode) => {
+  // Accepted as the provider promises: the same order again.
+  await afterAKilledPurchase('never-notify', async ({ app, fake, attempt, sale, issued }) => {
+    if (mode === 'webhook-before-retry') {
+      await app.notify(issued);
+      expect((await cardsOf(db))[0]).toMatchObject({ status: 'ISSUED', iccid: sale.iccid });
+    }
+    app.clock.advance(2 * MINUTE);
+    await app.purchases();
+    const keys = mode === 'webhook-before-retry' ? [attempt.idempotencyKey] : [attempt.idempotencyKey, attempt.idempotencyKey];
+    expect(fake.createCalls.map((c) => c.idempotencyKey)).toEqual(keys);
+    if (mode !== 'webhook-before-retry') {
+      expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({ status: 'SUBMITTED', providerOrderNo: sale.orderNo, tries: 2, outcomeUnknown: true });
+      expect((await cardsOf(db))[0]).toMatchObject({ status: 'PURCHASING', iccid: null });
+    }
+    if (mode === 'lookup-first') {
+      app.clock.advance(10 * MINUTE);
+      await app.purchases();
+      expect((await cardsOf(db))[0]!.iccid).toBe(sale.iccid);
+    }
+    await app.notify(issued);
+    expect((await cardsOf(db))[0]!.iccid).toBe(sale.iccid);
+    await app.deliveries();
+    app.clock.advance(10 * MINUTE);
+    await app.purchases(); // nothing left to buy or look up
+    expect(fake.createCalls).toHaveLength(keys.length);
+    expect(await db.providerOrder.findFirstOrThrow()).toMatchObject({ providerOrderNo: sale.orderNo });
+  });
 }, 30_000);
