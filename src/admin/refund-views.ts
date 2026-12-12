@@ -1,5 +1,5 @@
 import type { Prisma } from '../generated/prisma/client.js';
-import { planNames } from '../catalog/plan-names.js';
+import { cardPlanNames } from '../fulfilment/card-plan-names.js';
 import { byItemId, cardLabels } from '../orders/card-labels.js';
 import { active } from '../refunds/card-refund.js';
 import { paidPerCard } from '../refunds/paid-per-card.js';
@@ -32,7 +32,7 @@ export const orderRef = (order: { id: string; externalOrderId: string; shop: { c
 
 /** Refunds as an admin sees them. */
 export async function refundDetails(tx: Prisma.TransactionClient, refunds: RefundWithOrder[]): Promise<RefundDetail[]> {
-  const plans = await planNames(tx, refunds.flatMap((refund) => refund.order.items.map((item) => item.productCode)));
+  const plans = await cardPlanNames(tx, refunds.flatMap((refund) => refund.order.items));
   return refunds.map((refund) => {
     const { order } = refund;
     const labels = cardLabels(order.items);
@@ -42,7 +42,7 @@ export async function refundDetails(tx: Prisma.TransactionClient, refunds: Refun
         cardId: card.id,
         label: labels.get(card.id)!,
         sku: item.sellerSku,
-        plan: plans.get(item.productCode ?? '') ?? item.sellerSku,
+        plan: plans.get(card.id) ?? item.sellerSku,
         status: card.status,
         // The refund it has now, if any.
         refundItem: card.refundItems[0],

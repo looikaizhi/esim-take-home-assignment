@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common';
-import { planNames } from '../../catalog/plan-names.js';
+import { cardPlanNames } from '../../fulfilment/card-plan-names.js';
 import { byItemId, cardLabels } from '../../orders/card-labels.js';
 import type { EsimUnit, RefundCase, RefundItem } from '../../generated/prisma/client.js';
 import { Database } from '../../shared/database.js';
@@ -64,7 +64,7 @@ export class OrderPageController {
     // A wrong token and a missing order get the same answer.
     if (!order) throw new NotFoundException();
 
-    const plans = await planNames(this.database, order.items.map((item) => item.productCode));
+    const plans = await cardPlanNames(this.database, order.items);
     const labels = cardLabels(order.items);
 
     return {
@@ -74,7 +74,7 @@ export class OrderPageController {
           const shown = {
             id: card.id,
             card: labels.get(card.id)!,
-            plan: plans.get(item.productCode ?? '') ?? 'Unknown plan',
+            plan: plans.get(card.id) ?? 'Unknown plan',
           };
           const status = shownStatus(card);
           if (status !== 'ready') return { ...shown, status };

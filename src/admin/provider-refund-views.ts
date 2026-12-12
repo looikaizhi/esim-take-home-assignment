@@ -20,14 +20,15 @@ export async function providerRefundDetails(tx: Prisma.TransactionClient, show: 
   });
   const extra = await tx.providerOrder.findMany({ where: { status: 'EXTRA' }, include: { esimUnit: { include: cardData } } });
   const credits = await tx.financeEntry.findMany({ where: { ref: { in: extra.map((attempt) => extraRefundRef(attempt.id)) } } });
-  const cards = [...refunded, ...extra].map(({ esimUnit }) => esimUnit);
-  const plans = await planNames(tx, cards.map((card) => card.orderItem.productCode));
+  // The plan of the eSIM the provider sold us: an admin may have bought another product than the one ordered.
+  const attempts = [...refunded.flatMap((item) => item.esimUnit.attempts), ...extra];
+  const plans = await planNames(tx, attempts.map((attempt) => attempt.productCode));
 
-  const about = (card: CardWithOrder) => ({
+  const about = (card: CardWithOrder, productCode: string) => ({
     order: orderRef(card.orderItem.order),
     placedAt: card.orderItem.order.placedAt.toISOString(),
     label: cardLabels(card.orderItem.order.items).get(card.id)!,
-    plan: plans.get(card.orderItem.productCode ?? '') ?? card.orderItem.sellerSku,
+    plan: plans.get(productCode) ?? card.orderItem.sellerSku,
   });
   const rows = [
     ...refunded.flatMap((item) => {
@@ -37,7 +38,7 @@ export async function providerRefundDetails(tx: Prisma.TransactionClient, show: 
       return {
         kind: 'refund' as const,
         id: item.id,
-        ...about(item.esimUnit),
+        ...about(item.esimUnit, bought.productCode),
         providerOrderNo: bought.providerOrderNo,
         iccid: item.esimUnit.iccid,
         costUsd: bought.netPriceUsd.toFixed(2),
@@ -50,7 +51,7 @@ export async function providerRefundDetails(tx: Prisma.TransactionClient, show: 
       return {
         kind: 'extra' as const,
         id: attempt.id,
-        ...about(attempt.esimUnit),
+        ...about(attempt.esimUnit, attempt.productCode),
         providerOrderNo: attempt.providerOrderNo,
         iccid: attempt.iccid,
         costUsd: attempt.netPriceUsd.toFixed(2),

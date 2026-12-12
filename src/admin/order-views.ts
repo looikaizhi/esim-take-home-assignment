@@ -1,4 +1,5 @@
 import { planNames } from '../catalog/plan-names.js';
+import { cardPlanNames } from '../fulfilment/card-plan-names.js';
 import { profitOf, type OrderWithMoney } from '../finance/order-profit.js';
 import { isWaitingForAdmin } from '../fulfilment/purchase-admin.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -37,6 +38,7 @@ export async function orderDetail(
   feeRates: Config['feeRates'],
 ): Promise<OrderDetail> {
   const plans = await planNames(tx, order.items.map((item) => item.productCode));
+  const cardPlans = await cardPlanNames(tx, order.items);
   const labels = cardLabels(order.items);
   const items = [...order.items].sort(byItemId);
   const planOf = (item: (typeof items)[number]) => plans.get(item.productCode ?? '') ?? item.sellerSku;
@@ -57,7 +59,7 @@ export async function orderDetail(
       canPickProduct: item.productCode === null && order.paidAt !== null && order.cancelledAt === null,
     })),
     cardDetails: items.flatMap((item) =>
-      [...item.units].sort((a, b) => a.seq - b.seq).map((card) => cardDetail(card, labels.get(card.id)!, planOf(item), website)),
+      [...item.units].sort((a, b) => a.seq - b.seq).map((card) => cardDetail(card, labels.get(card.id)!, cardPlans.get(card.id) ?? item.sellerSku, website)),
     ),
     profit: profitOf(order, feeRates),
     refunds,

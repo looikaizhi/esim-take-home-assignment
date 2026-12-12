@@ -185,6 +185,34 @@ describe('a refusal', () => {
     // The new product's cost: USD 2.88 x 4.00
     expect([cost!.amount.toFixed(2), cost!.amountMyr.toFixed(2)]).toEqual(['-2.88', '-11.52']);
   });
+
+  it('shows the plan a retry would buy while a card bought as another product has failed again', async () => {
+    const app = await startFlow(provider);
+    const { orderPage } = (await app.placeOrder(oneCard).expect(200)).body as { orderPage: string };
+    reject('4013');
+    await app.purchases();
+    await app.admin.retry((await card()).id, china.dayPass1Gb4Days);
+    reject('4010');
+    await app.purchases();
+    const plan = async () => (await app.orderPage(orderPage).expect(200)).body.cards[0].plan;
+    expect([(await card()).status, await plan()]).toEqual(['FAILED', 'China 1GB/Day · 4 Days']);
+
+    await app.admin.retry((await card()).id); // no product given: the last one tried
+    await app.purchases();
+    await app.notify(provider.issuedWebhook((await card()).attempts[2]!.idempotencyKey));
+    await app.deliveries();
+
+    expect(provider.calls.map((c) => c.productCode)).toEqual([china.dayPass1Gb3Days, china.dayPass1Gb4Days, china.dayPass1Gb4Days]);
+    expect(provider.sales.size).toBe(1);
+    expect([(await card()).status, await plan()]).toEqual(['DELIVERED', 'China 1GB/Day · 4 Days']);
+    // Paid RM 14.88, less a 3% fee (0.4464); the 4-day plan, USD 2.88 x 4.00
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.label, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['Buyer paid', '14.88', '14.88'],
+      ['Gateway fee', '-0.45', '-0.45'],
+      ['eSIM cost', '-2.88', '-11.52'],
+    ]);
+  });
 });
 
 describe('buying once', () => {

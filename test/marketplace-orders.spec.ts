@@ -231,6 +231,32 @@ describe('delivery through the platform chat', () => {
     return provider.calls.map((c) => c.idempotencyKey);
   }
 
+  it('names the plan a card was bought as, when an admin bought another product for it', async () => {
+    const app = await start();
+    provider.script.push(async () => ({ kind: 'rejected', code: '4013' }));
+    await paidAndBought(app);
+    const [failed, other] = await cardsOf(db);
+    expect([failed!.status, other!.status]).toEqual(['FAILED', 'PURCHASING']);
+
+    await app.admin.retry(failed!.id, china.dayPass1Gb4Days);
+    await app.purchases();
+    for (const key of provider.sales.keys()) await app.notify(provider.issuedWebhook(key));
+    await app.deliveries();
+
+    expect(provider.calls.map((c) => c.productCode)).toEqual([china.dayPass1Gb3Days, china.dayPass1Gb3Days, china.dayPass1Gb4Days]);
+    expect(provider.sales.size).toBe(2);
+    expect(app.marketplace('SHOPEE').messages.map((m) => m.text.split('\n').slice(0, 2)).sort()).toEqual([
+      ['Your eSIM: Card 1 of 2', 'Plan: China 1GB/Day · 4 Days'],
+      ['Your eSIM: Card 2 of 2', 'Plan: China 1GB/Day · 3 Days'],
+    ]);
+    // USD 2.48 x 4.00 for the card bought as ordered, USD 2.88 x 4.00 for the 4-day plan
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.source, e.esimUnitId, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['PROVIDER_COST', other!.id, '-2.48', '-9.92'],
+      ['PROVIDER_COST', failed!.id, '-2.88', '-11.52'],
+    ]);
+  });
+
   it('sends each card as soon as it is issued, and marks the order shipped once nothing is left to send', async () => {
     const app = await start();
     const [first, second] = await paidAndBought(app);

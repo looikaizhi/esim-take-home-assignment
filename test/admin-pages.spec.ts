@@ -191,7 +191,7 @@ describe('the orders page', () => {
 
   it('buys a failed card again, as another product if the admin says so', async () => {
     const app = await start();
-    await website(app);
+    const page = await website(app);
     provider.script.push(async () => ({ kind: 'rejected', code: '4010' }), async () => ({ kind: 'rejected', code: '4013' }));
     await app.purchases();
     const [first, second] = await cards();
@@ -208,6 +208,35 @@ describe('the orders page', () => {
 
     expect(provider.calls.slice(2).map((c) => c.productCode)).toEqual([china.dayPass1Gb3Days, china.dayPass1Gb4Days]);
     expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED']);
+    expect(provider.sales.size).toBe(2);
+    // Paid 2 x RM 14.88, less a 3% fee (0.8928); USD 2.48 x 4.00 for the first card, and the 4-day plan, USD 2.88 x 4.00, for the second
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.source, e.esimUnitId, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['CHANNEL', null, '29.76', '29.76'],
+      ['CHANNEL', null, '-0.89', '-0.89'],
+      ['PROVIDER_COST', first!.id, '-2.48', '-9.92'],
+      ['PROVIDER_COST', second!.id, '-2.88', '-11.52'],
+    ]);
+    // Each card names the plan it was bought as, not the one ordered.
+    const plans = ['China 1GB/Day · 3 Days', 'China 1GB/Day · 4 Days'];
+    expect((await order(app)).cardDetails.map((c) => c.plan)).toEqual(plans);
+    expect((await app.orderPage(page).expect(200)).body.cards.map((c: { plan: string }) => c.plan)).toEqual(plans);
+
+    // So do the refunds pages, down to the eSIM the provider is asked to take back.
+    const { id } = (await app.askRefund(page, { requestId: 'R1', cards: [second!.id] }).expect(200)).body;
+    const [asked] = (await app.admin.get('refunds').expect(200)).body.refunds as RefundDetail[];
+    expect(asked!.cards.map((c) => [c.cardId, c.plan])).toEqual([[second!.id, 'China 1GB/Day · 4 Days']]);
+    await app.admin.post(`refunds/${id}/approve`).expect(204);
+    const [back] = (await app.admin.get('provider-refunds').expect(200)).body as ProviderRefundDetail[];
+    expect([back!.label, back!.plan, back!.costUsd]).toEqual(['Card 2 of 2', 'China 1GB/Day · 4 Days', '2.88']);
+    const afterRefund = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(afterRefund.map((e) => [e.label, e.esimUnitId, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['Buyer paid', null, '29.76', '29.76'],
+      ['Gateway fee', null, '-0.89', '-0.89'],
+      ['eSIM cost', first!.id, '-2.48', '-9.92'],
+      ['eSIM cost', second!.id, '-2.88', '-11.52'],
+      ['Buyer Refund', second!.id, '-14.88', '-14.88'],
+    ]);
   });
 
   it('buys every card that failed for want of balance again', async () => {

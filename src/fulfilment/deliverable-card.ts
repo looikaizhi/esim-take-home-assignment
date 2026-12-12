@@ -1,4 +1,4 @@
-import { planNames } from '../catalog/plan-names.js';
+import { cardPlanNames } from './card-plan-names.js';
 import type { DeliverableCard } from '../channels/marketplace.js';
 import type { EsimUnit, OrderItem, Prisma } from '../generated/prisma/client.js';
 import { cardLabels } from '../orders/card-labels.js';
@@ -11,10 +11,10 @@ export async function deliverableCard(
 ): Promise<DeliverableCard | null> {
   if (!card.lpa || !card.latestActivationAt) return null;
   const item = items.find((i) => i.id === card.orderItemId)!;
-  const plans = await planNames(tx, [item.productCode]);
+  const plans = await cardPlanNames(tx, [item]);
   return {
     label: cardLabels(items).get(card.id)!,
-    plan: plans.get(item.productCode ?? '') ?? item.sellerSku,
+    plan: plans.get(card.id) ?? item.sellerSku,
     latestActivationAt: card.latestActivationAt,
     lpa: card.lpa,
   };
