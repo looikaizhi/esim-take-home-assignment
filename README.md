@@ -235,13 +235,13 @@ The tests need the first three steps above. They run the real system on a real P
 
 | | |
 |---|---|
-| **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer |
+| **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer, a process killed while its purchase is unanswered |
 | **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
 | **Shopee** | From Shopee's own pushes and answers, through the real client against the fake Shopee: authorization, tokens refreshed once between two processes, orders, the three kinds of refund, cancellation, settlement, prices and stock |
 | **Lazada** | The same from Lazada's: authorization, tokens, a line for each unit, the three kinds of reverse order, cancellation before shipping, settlement paid out in parts, prices and stock, and the signature of Lazada's own example |
-| **Refunds** | Every state of a card, refund against purchase and delivery, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
+| **Refunds** | Every state of a card, refund against purchase and delivery, a refund approved while its card is being sent, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
 | **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
-| **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock |
+| **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock, two price changes at once |
 | **The edges** | Signatures, encryption, logs without personal data, the admin's login, and no QR code of a held or refunded card on any page |
 
 After each test of orders and refunds, three things must hold: every eSIM the provider sold has exactly one cost row, no eSIM is on two cards, and no hidden QR code is shown. One more test runs the demo, twice.
@@ -368,7 +368,7 @@ Every status change is an update conditioned on the old status, and a transactio
 | React, Vite, Ant Design | The admin pages are tables and forms, which Ant Design provides ready to use; Vite builds them into the same server. |
 | `node:crypto` | Signatures and AES-256-GCM encryption, without another library. |
 
-Everything runs in one Node process. Background work (buying, delivering, polling, settlement, checks) is a timer loop, and the database is its queue: every job reads what is due from the tables, so a restart loses nothing. At this volume a separate queue would add a moving part and no safety.
+Everything runs in one Node process. Background work (buying, delivering, polling, settlement, checks) is a timer loop, and the database is its queue: every job reads what is due from the tables, so a restart loses nothing. At this volume a separate queue would add a moving part and no safety. The exception is small: the updates of each listing's prices and stock wait in memory for the one before to be answered, so that the platform takes them in order; one lost in a restart is sent by the next minute's job.
 
 ## Assumptions
 
@@ -390,6 +390,8 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 - Read the real fee of each order from the platform before settlement, and take a daily exchange rate.
 - Replace a faulty eSIM, warn before the provider balance runs out (`account/balance`), and keep the encryption key in a KMS.
 - Several admin accounts with their own roles, and a record of who did what.
+- Run several processes. Five things assume one, and each would need a database lock or check first: two processes could send the same card in the chat, save an older settlement figure over a newer one, send a listing's prices out of order, both mark an order shipped, and each count failed admin logins on its own.
+- Close the races left in one process. A settlement read that a refund overtakes, on an order with no figures yet, marks it settled with the figures before the refund until the next daily read. A price update that timed out, if the platform applies it after a later one succeeded, goes unnoticed, as prices are not read back. Approving a price checks it before the listing's turn, so a cost change made while waiting can be published as approved.
 
 ## Where things are
 
