@@ -102,6 +102,28 @@ describe('a website order', () => {
     expect(await db.esimUnit.count()).toBe(3);
   });
 
+  it('keeps no buyer details from an order refused for its different content', async () => {
+    const app = await start();
+    await app.placeOrder(oneCard).expect(200);
+    const guest = { id: 'guest', region: 'Selangor' };
+
+    await app.placeOrder({ ...oneCard, totalPaidMyr: '99.00', buyer: guest }).expect(409);
+
+    expect([await db.orderBuyerPii.count(), (await db.order.findFirstOrThrow()).buyerRegion]).toEqual([0, null]);
+    await app.placeOrder({ ...oneCard, buyer: guest }).expect(200); // the same order, now with its buyer
+    expect([await db.orderBuyerPii.count(), (await db.order.findFirstOrThrow()).buyerRegion]).toEqual([1, 'Selangor']);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(1); // one card, bought once
+    await app.notify(provider.issuedWebhook(provider.calls[0]!.idempotencyKey));
+    // Paid RM 14.88 once, less a 3% fee (0.4464); USD 2.48 x 4.00 for the card
+    const ledger = await db.financeEntry.findMany({ orderBy: { amountMyr: 'desc' } });
+    expect(ledger.map((e) => [e.label, e.amount.toFixed(2), e.amountMyr.toFixed(2)])).toEqual([
+      ['Buyer paid', '14.88', '14.88'],
+      ['Gateway fee', '-0.45', '-0.45'],
+      ['eSIM cost', '-2.48', '-9.92'],
+    ]);
+  });
+
   it.each([['no key', undefined], ['a wrong key', 'wrong']])('is refused with %s', async (_, key) => {
     const app = await start();
     const call = key === undefined ? request(app.app.getHttpServer()).post('/website/orders').send(order) : app.placeOrder(order, key);

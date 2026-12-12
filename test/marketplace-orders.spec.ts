@@ -372,6 +372,57 @@ describe("buyers' details", () => {
     expect(await db.orderBuyerPii.count()).toBe(0);
     expect(await db.order.findFirstOrThrow()).toMatchObject({ buyerRegion: 'Selangor', isRepeatBuyer: false });
   });
+
+  it('are deleted 90 days after the order was placed as we saved it, whatever a later report says', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid({ buyer: null }));
+    await app.pushed('SP1', '260115ABC');
+
+    await app.platformHas('SP1', paid({ placedAt: new Date('2026-03-01T00:00:00Z') }));
+    await app.pushed('SP1', '260115ABC');
+
+    const [saved] = await orders();
+    expect([saved!.placedAt.toISOString(), saved!.buyerPii!.purgeAfter.toISOString()]).toEqual([
+      '2026-01-15T03:58:00.000Z',
+      '2026-04-15T03:58:00.000Z', // placed + 90 days
+    ]);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(2); // two cards, bought once
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+  });
+
+  it('are kept from a report whose items changed after payment: a platform shows them only once paid', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid({ buyer: null }));
+    await app.pushed('SP1', '260115ABC');
+
+    const changed = paid().items.map((item) => ({ ...item, quantity: 3 }));
+    await app.platformHas('SP1', paid({ items: changed }));
+    await app.pushed('SP1', '260115ABC');
+
+    const [saved] = await orders();
+    expect([await db.orderBuyerPii.count(), saved!.buyerRegion]).toEqual([1, 'Selangor']);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(2); // the two cards paid for: a change after payment buys nothing
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+  });
+
+  it('are not kept again when the order is reported after they were deleted', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid());
+    await app.pushed('SP1', '260115ABC');
+    app.clock.advance(91 * DAY);
+    await app.purgeBuyerDetails();
+    expect(await db.orderBuyerPii.count()).toBe(0);
+
+    await app.platformHas('SP1', paid());
+    await app.pushed('SP1', '260115ABC');
+
+    expect(await db.orderBuyerPii.count()).toBe(0);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(2); // two cards, bought once
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+  });
 });
 
 /** Everything the application logs from now on. */

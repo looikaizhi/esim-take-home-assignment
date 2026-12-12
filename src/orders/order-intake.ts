@@ -21,6 +21,9 @@ export interface Received {
 
 const KEEP_BUYER_DETAILS_MS = 90 * 24 * 60 * 60 * 1000;
 
+/** When an order's buyer details are deleted: the purge job takes them once this has come. */
+const purgeAfter = (placedAt: Date) => new Date(placedAt.getTime() + KEEP_BUYER_DETAILS_MS);
+
 @Injectable()
 export class OrderIntake {
   constructor(
@@ -90,7 +93,13 @@ export class OrderIntake {
   ): Promise<Received> {
     const unchanged = { order: saved, changedAfterPayment: false };
     if (saved.cancelledAt) return unchanged;
-    await this.keepBuyerDetails(tx, shop, saved, order);
+    const strict = shop.channel === 'WEBSITE';
+    const changedAfterPayment =
+      saved.paidAt !== null &&
+      shape(saved, saved.items, strict) !== shape({ ...order, paidAt: order.paidAt ?? saved.paidAt }, order.items.map(asSaved), strict);
+    // The website's caller is refused then: what it sent is not the order we have, and none of it is kept.
+    const refused = strict && changedAfterPayment;
+    if (!refused) await this.keepBuyerDetails(tx, shop, saved, order);
     if (order.status === 'CANCELLED') {
       const now = this.clock.now();
       const cancelled = await tx.order.updateMany({
@@ -119,11 +128,8 @@ export class OrderIntake {
       if (order.status === 'PAID') await this.onPaid(tx, shop, updated);
       return { order: updated, changedAfterPayment: false };
     }
-    const strict = shop.channel === 'WEBSITE';
-    const changedAfterPayment =
-      shape(saved, saved.items, strict) !== shape({ ...order, paidAt: order.paidAt ?? saved.paidAt }, order.items.map(asSaved), strict);
     // Its status still follows the channel; its items, which decided what was bought, do not.
-    if (saved.channelStatus !== order.channelStatus && !(strict && changedAfterPayment)) {
+    if (saved.channelStatus !== order.channelStatus && !refused) {
       await tx.order.update({ where: { id: saved.id }, data: { channelStatus: order.channelStatus } });
     }
     return { order: saved, changedAfterPayment };
@@ -136,10 +142,13 @@ export class OrderIntake {
 
   /**
    * The buyer's region, whether they bought from this shop before, and their details, encrypted:
-   * once, when they first arrive. A platform can hide them until the order is paid.
+   * once, when they first arrive. A platform can hide them until the order is paid. Not once the
+   * order was placed 90 days ago, as they would be deleted already: an order reported again then
+   * does not bring them back.
    */
   private async keepBuyerDetails(tx: Prisma.TransactionClient, shop: Shop, saved: Order, order: ChannelOrder) {
     if (!order.buyer || (await tx.orderBuyerPii.count({ where: { orderId: saved.id } })) > 0) return;
+    if (purgeAfter(saved.placedAt) <= this.clock.now()) return;
     const buyerIdHash = this.secrets.hashBuyerId(shop.channel, order.buyer.id);
     const earlier = await tx.orderBuyerPii.count({
       where: { buyerIdHash, orderId: { not: saved.id }, order: { shopId: shop.id, paidAt: { not: null } } },
@@ -149,7 +158,7 @@ export class OrderIntake {
       data: {
         buyerRegion: order.buyer.region,
         isRepeatBuyer: earlier > 0,
-        buyerPii: { create: this.sealed(order.buyer, buyerIdHash, order.placedAt) },
+        buyerPii: { create: this.sealed(order.buyer, buyerIdHash, saved.placedAt) },
       },
     });
   }
@@ -196,7 +205,7 @@ export class OrderIntake {
       phoneEnc: seal(buyer.phone),
       emailEnc: seal(buyer.email),
       keyVersion: this.secrets.keyVersion,
-      purgeAfter: new Date(placedAt.getTime() + KEEP_BUYER_DETAILS_MS),
+      purgeAfter: purgeAfter(placedAt),
     };
   }
 }

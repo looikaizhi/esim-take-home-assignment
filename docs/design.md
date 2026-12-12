@@ -335,7 +335,7 @@ interface MarketplaceAdapter { // Shopee and Lazada
 
 - **Shop tokens** are encrypted with AES-256-GCM (`node:crypto`). The key comes from an environment variable, and `keyVersion` allows rotation. Production should use a KMS. Lazada requires encryption at rest.
 - **Token refresh** runs under a lock on the credential row, checks again after getting it, and uses a 30-second transaction with a 10-second HTTP timeout. If the platform refuses it, the shop becomes `NEEDS_REAUTH`; if the platform cannot be reached, it is tried again later.
-- **Buyer details** live in `OrderBuyerPii`, encrypted, and are deleted 90 days after the order was placed. Both platforms set 90 days as the maximum. Region and repeat-buyer flags stay, since they identify nobody.
+- **Buyer details** live in `OrderBuyerPii`, encrypted, and are deleted 90 days after the order was placed, as first saved. Both platforms set 90 days as the maximum. An order reported again after that does not bring them back, and a website order refused for different content keeps none of its own. Region and repeat-buyer flags stay, since they identify nobody.
 - **Admin pages** have one account with its password in an environment variable, and a signed, HTTP-only, same-site cookie.
 - **Website API** needs a key known only to the website's server. The buyer's order page uses a random token, not the order number.
 - **Logs** contain ids only: no tokens, buyer details or QR codes.
