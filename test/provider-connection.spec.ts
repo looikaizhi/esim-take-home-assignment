@@ -143,3 +143,71 @@ describe('with the fake provider server', () => {
     expect((await card()).providerOrderStatus).toBe('INUSE');
   });
 });
+
+describe('the fake provider server, by hand', () => {
+  const byHand = (method: 'GET' | 'POST', path: string, body?: object | null) =>
+    fetch(`${fake.url.replace(/\/openapi$/, '')}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  it('times out the next purchase when asked, and one eSIM is bought with the same key', async () => {
+    const app = await start();
+    expect((await byHand('POST', '/fake/next-purchases', { misbehave: ['accept-then-time-out'] })).status).toBe(200);
+
+    await app.purchases();
+    app.clock.advance(2 * MINUTE);
+    await app.purchases();
+    await fake.settled();
+    await app.events();
+
+    expect(keys()).toEqual([keys()[0], keys()[0]]);
+    expect([fake.sales.size, (await card()).status]).toEqual([1, 'ISSUED']);
+    // USD 2.48 x 4.00, once
+    expect((await db.financeEntry.findMany({ where: { source: 'PROVIDER_COST' } })).map((e) => e.amountMyr.toFixed(2))).toEqual(['-9.92']);
+  });
+
+  it('lists what it sold, without the codes, and says by hand that an eSIM is in use', async () => {
+    const app = await start();
+    await app.purchases();
+    await fake.settled();
+    await app.events();
+
+    const { esims } = await (await byHand('GET', '/fake/esims')).json();
+    expect(esims).toEqual([{ iccid: (await card()).iccid, orderNo: expect.any(String), channelOrderNo: expect.any(String), productCode: expect.any(String), status: 'NOTACTIVE' }]);
+    expect((await byHand('POST', `/fake/esims/${esims[0].iccid}/status`, { status: 'INUSE' })).status).toBe(200);
+    await fake.settled();
+    await app.events();
+
+    expect((await card()).providerOrderStatus).toBe('INUSE');
+  });
+
+  it('refuses the next purchase for a balance too low, as the provider does: nothing is bought', async () => {
+    const app = await start();
+    await byHand('POST', '/fake/next-purchases', { misbehave: ['low-balance'] });
+
+    await app.purchases();
+
+    expect(fake.sales.size).toBe(0);
+    expect((await db.providerOrder.findFirstOrThrow()).failureCode).toBe('4010');
+    expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(0);
+  });
+
+  it.each([
+    ['an unknown eSIM', '/fake/esims/000/status', { status: 'INUSE' }, 'No eSIM 000 was sold'],
+    ['an unknown status', null, { status: 'BROKEN' }, 'status must be one of'],
+    ['an unknown misbehaviour', '/fake/next-purchases', { misbehave: ['explode'] }, 'Each of misbehave must be one of'],
+    ['an HTTP status that is not an error', '/fake/next-purchases', { misbehave: [{ httpStatus: 99 }] }, 'Each of misbehave must be one of'],
+    ['a body that is not an object', '/fake/next-purchases', null, 'The body must be a JSON object'],
+  ])('answers 400 to %s', async (_, path, body, message) => {
+    const app = await start();
+    await app.purchases();
+    await fake.settled();
+    await app.events();
+    const answer = await byHand('POST', path ?? `/fake/esims/${(await card()).iccid}/status`, body);
+    expect(answer.status).toBe(400);
+    expect((await answer.json()).message).toContain(message);
+  });
+
+  it('answers 400 to a body that is not JSON', async () => {
+    const answer = await fetch(`${fake.url.replace(/\/openapi$/, '')}/fake/next-purchases`, { method: 'POST', body: 'not json' });
+    expect([answer.status, (await answer.json()).message]).toEqual([400, 'The body must be a JSON object']);
+  });
+});

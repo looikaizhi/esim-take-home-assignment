@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { amount, ByHandMistake, byHandAnswer, count, field, linesOf, oneOf } from './by-hand.js';
 
 /**
  * Shopee Open Platform v2, in one small process, for running without a partner account: the calls
@@ -17,6 +18,8 @@ export interface FakeShopeeOptions {
   /** The address a push is signed with, when the one it is sent to is not the same, as behind a proxy. */
   signedUrl?: string;
   port?: number;
+  /** Shopee's own time, in ms: tests give theirs. */
+  now?: () => number;
 }
 
 export interface ShopeeLine {
@@ -107,6 +110,9 @@ export async function startFakeShopee(options: FakeShopeeOptions): Promise<FakeS
   let refreshDelayMs = 0;
   let failingRefreshes = 0;
   let nextId = 1_000;
+  const now = () => Math.floor((options.now ?? Date.now)() / 1000);
+  /** For what is made by hand: unlike our counter, not made again after a restart, which the system would take for the same. */
+  const uniqueId = () => `${Date.now().toString(36)}${(nextId++).toString(36)}`.toUpperCase();
 
   const hmac = (text: string) => createHmac('sha256', options.partnerKey).update(text).digest('hex');
   const shopOf = (shopId: number) => {
@@ -142,17 +148,7 @@ export async function startFakeShopee(options: FakeShopeeOptions): Promise<FakeS
       return { html: `<!doctype html><title>Fake Shopee</title><h1>Authorize this App</h1><p>Pick the shop:</p><ul>${links.join('')}</ul>` };
     }
 
-    if (path === '/fake/orders' && method === 'POST') {
-      // Not Shopee's: a buyer orders, to try the system by hand.
-      const shopId = Number(body.shop_id);
-      const order = fake.placeOrder(shopId, {
-        order_sn: `FAKE${Date.now().toString(36).toUpperCase()}`,
-        time: now(),
-        lines: [{ sku: String(body.sku), quantity: Number(body.quantity ?? 1) }],
-      });
-      await fake.push(shopId, order.order_sn);
-      return { body: { order_sn: order.order_sn } };
-    }
+    if (path.startsWith('/fake/') && method === 'POST') return byHandAnswer(body, (fields) => byHand(path, fields));
 
     const timestamp = q.get('timestamp') ?? '';
     if (q.get('partner_id') !== String(options.partnerId)) return refuse('error_param', 'Wrong partner_id');
@@ -261,6 +257,65 @@ export async function startFakeShopee(options: FakeShopeeOptions): Promise<FakeS
       default:
         return refuse('error_not_found', `Unknown path ${path}`);
     }
+  }
+
+  /**
+   * Not Shopee's: what a buyer or Shopee does, asked for by hand to try the system. Shopee then
+   * pushes the order to us, as it would.
+   */
+  async function byHand(path: string, body: Record<string, unknown>): Promise<Answer> {
+    const shopId = Number(body.shop_id);
+    const shop = shops.get(shopId);
+    if (!shop) throw new ByHandMistake(`shop_id must be one of ${[...shops.keys()].join(', ')}`);
+    if (path === '/fake/orders') {
+      const order = fake.placeOrder(shopId, { order_sn: `FAKE${uniqueId()}`, time: now(), lines: linesOf(body) });
+      await fake.push(shopId, order.order_sn);
+      return { body: { order_sn: order.order_sn } };
+    }
+    const [, orderSn, action] = /^\/fake\/orders\/([^/]+)\/(returns|cancel|complete)$/.exec(path) ?? [];
+    const order = orderSn ? shop.orders.get(orderSn) : undefined;
+    if (!action) throw new ByHandMistake(`Unknown path ${path}`);
+    if (!order) throw new ByHandMistake(`Shop ${shopId} has no order ${orderSn}`);
+    let answer: Record<string, unknown> = { order_sn: order.order_sn };
+    if (action === 'returns') {
+      const returnSn = field(body, 'return_sn', `R${uniqueId()}`);
+      const before = shop.returns.get(returnSn);
+      if (before && before.order_sn !== order.order_sn) throw new ByHandMistake(`Return ${returnSn} is of order ${before.order_sn}`);
+      // A change keeps the return's option, quantity, amount and status unless said.
+      const sameItems = before !== undefined && body.sku === undefined && body.quantity === undefined;
+      const item = sameItems ? before.item : [returnedLine(order, body, before)];
+      const status = oneOf(body, 'status', RETURN_STATUSES, before?.status ?? 'REQUESTED');
+      fake.putReturn(shopId, {
+        return_sn: returnSn,
+        order_sn: order.order_sn,
+        status,
+        refund_amount: amount(body, 'refund_amount', sameItems ? before.refund_amount : Math.round(item[0]!.item_price * item[0]!.amount * 100) / 100),
+        create_time: before?.create_time ?? now(),
+        time: now(),
+        item,
+      });
+      answer = { ...answer, return_sn: returnSn, status };
+      fake.updateOrder(shopId, order.order_sn, now(), {});
+    } else if (action === 'cancel') {
+      fake.updateOrder(shopId, order.order_sn, now(), { order_status: 'CANCELLED' });
+    } else {
+      fake.setEscrow(shopId, order.order_sn, amount(body, 'escrow'));
+      fake.updateOrder(shopId, order.order_sn, now(), { order_status: 'COMPLETED' });
+    }
+    await fake.push(shopId, order.order_sn);
+    return { body: answer };
+  }
+
+  /** The option and quantity a return by hand is for: the order's only option, or the one said. */
+  function returnedLine(order: ShopeeOrder, body: Record<string, unknown>, before?: ShopeeReturn) {
+    const earlier = before && order.item_list.find((l) => l.model_id === before.item[0]?.model_id);
+    const only = order.item_list.length === 1 ? order.item_list[0]!.model_sku : undefined;
+    const sku = field(body, 'sku', earlier?.model_sku ?? only);
+    const line = order.item_list.find((l) => l.model_sku === sku);
+    if (!line) throw new ByHandMistake(`Order ${order.order_sn} has no ${sku}`);
+    const quantity = count(body, 'quantity', before?.item[0]?.amount ?? 1);
+    if (quantity > line.model_quantity_purchased) throw new ByHandMistake(`Order ${order.order_sn} has ${line.model_quantity_purchased} of ${sku}`);
+    return { item_id: line.item_id, model_id: line.model_id, amount: quantity, item_price: line.model_discounted_price };
   }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -387,4 +442,5 @@ export async function startFakeShopee(options: FakeShopeeOptions): Promise<FakeS
   return fake;
 }
 
-const now = () => Math.floor(Date.now() / 1000);
+/** A return's statuses, as Shopee names those we follow. */
+const RETURN_STATUSES = ['REQUESTED', 'ACCEPTED', 'CANCELLED', 'CLOSED'] as const;

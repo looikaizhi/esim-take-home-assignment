@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { webhooks, type FakeSale } from './provider-webhooks.js';
+import { ByHandMistake, byHandAnswer, oneOf } from './by-hand.js';
 
 /**
  * How the next order/create call misbehaves. Each is used once, in order; without one, a call is
@@ -187,6 +188,30 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     };
   }
 
+  /**
+   * Not the provider's: what the provider or a buyer's phone does, asked for by hand to try the
+   * system. GET /fake/esims lists what was sold, without the codes.
+   */
+  async function byHand(method: string, path: string, body: Record<string, unknown>): Promise<object> {
+    if (method === 'GET' && path === '/fake/esims') {
+      return { esims: [...sales.values()].map(({ iccid, orderNo, channelOrderNo, productCode, status }) => ({ iccid, orderNo, channelOrderNo, productCode, status })) };
+    }
+    if (method === 'POST' && path === '/fake/next-purchases') {
+      const next = body.misbehave;
+      if (!Array.isArray(next) || next.length === 0) throw new ByHandMistake('misbehave must be a list, such as ["accept-then-time-out"] or ["low-balance"]');
+      queue.push(...next.map(misbehaviourOf));
+      return { queued: queue.length };
+    }
+    const [, iccid] = /^\/fake\/esims\/([^/]+)\/status$/.exec(path) ?? [];
+    if (method === 'POST' && iccid) {
+      if (![...sales.values()].some((sale) => sale.iccid === iccid)) throw new ByHandMistake(`No eSIM ${iccid} was sold`);
+      const status = oneOf(body, 'status', ORDER_STATUSES);
+      await setOrderStatus(iccid, status);
+      return { iccid, status };
+    }
+    throw new ByHandMistake(`Unknown path ${method} ${path}`);
+  }
+
   async function handle(path: string, body: Record<string, unknown>, authorization: string | undefined, reply: (answer: object, afterMs?: number) => void) {
     if (path === '/oauth/token') {
       if (body.accountId !== options.accountId || body.secret !== options.secret) return reply({ code: '2001', msg: 'No permission' });
@@ -250,13 +275,31 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
           }
           response.writeHead(200, { 'content-type': 'application/json;charset=UTF-8' }).end(JSON.stringify(answer));
         });
+      const text = Buffer.concat(chunks).toString('utf8') || '{}';
+      const path = (request.url ?? '').replace(/^\/openapi/, '');
+      if (path.startsWith('/fake/')) {
+        const json = (() => {
+          try {
+            return JSON.parse(text) as unknown;
+          } catch {
+            return null;
+          }
+        })();
+        byHandAnswer(json, (fields) => byHand(request.method ?? 'GET', path, fields)).then(
+          (answer) => {
+            const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200;
+            response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(status === 200 ? answer : (answer as { body: unknown }).body));
+          },
+          () => response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Fake provider failed' })),
+        );
+        return;
+      }
       let body: Record<string, unknown> = {};
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        body = JSON.parse(text);
       } catch {
         return reply({ code: '1003', msg: 'Body is not JSON' });
       }
-      const path = (request.url ?? '').replace(/^\/openapi/, '');
       handle(path, body, request.headers.authorization, reply).catch(() => reply({ httpStatus: 500 }));
     });
   });
@@ -290,4 +333,23 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+/** The order statuses an eSIM goes through, as the provider names them. */
+const ORDER_STATUSES = ['NOTACTIVE', 'INUSE', 'USED', 'TERMINATION'] as const;
+const NAMED: readonly Misbehaviour[] = ['notify-first', 'accept-then-time-out', 'time-out-then-4010', 'fail-then-succeed', 'notify-three-times', 'never-notify'];
+/** Refusals by name, as the provider gives them: nothing sold. */
+const REFUSALS: Record<string, Misbehaviour> = {
+  'low-balance': { reply: { code: '5000', subCode: '4010' } },
+  'no-card': { reply: { code: '5000', subCode: '5044' } },
+  'not-on-sale': { reply: { code: '5000', subCode: '4013' } },
+};
+
+/** A misbehaviour as a person writes it: its name, a refusal's name, or { "httpStatus": 500 }. */
+function misbehaviourOf(value: unknown): Misbehaviour {
+  if (typeof value === 'string' && NAMED.includes(value as Misbehaviour)) return value as Misbehaviour;
+  if (typeof value === 'string' && value in REFUSALS) return REFUSALS[value]!;
+  const status = (value as { httpStatus?: unknown } | null)?.httpStatus;
+  if (Number.isInteger(status) && (status as number) >= 400 && (status as number) <= 599) return { httpStatus: status as number };
+  throw new ByHandMistake(`Each of misbehave must be one of ${[...NAMED, ...Object.keys(REFUSALS)].join(', ')}, or { "httpStatus": 500 } (400 to 599)`);
 }

@@ -377,6 +377,90 @@ describe('Shopee refunds and money', () => {
   });
 });
 
+describe('the fake Shopee, by hand', () => {
+  const byHand = async (path: string, body: object | null) => {
+    const answer = await fetch(`${shopee.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: answer.status, body: await answer.json() };
+  };
+
+  it('takes an order of two options, a return of one, and the order completed: the money as for one sold through Shopee', async () => {
+    const app = await connected();
+    shopee.options.now = () => app.clock.now().getTime();
+    const ordered = await byHand('/fake/orders', {
+      shop_id: SP1,
+      lines: [{ sku: 'SP1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }, { sku: 'SP1-CN-DAY-1GB-04D', quantity: 1, price: 17.28 }],
+    });
+    expect(ordered.status).toBe(200);
+    const orderSn: string = ordered.body.order_sn;
+    await app.marketplaceEvents();
+    await bringEsims(app);
+    expect(provider.calls).toHaveLength(3);
+
+    app.clock.advance(MINUTE);
+    const asked = await byHand(`/fake/orders/${orderSn}/returns`, { shop_id: SP1, sku: 'SP1-CN-DAY-1GB-04D' });
+    expect(asked.body).toEqual({ order_sn: orderSn, return_sn: expect.any(String), status: 'REQUESTED' });
+    await app.marketplaceEvents();
+    expect((await db.refundCase.findFirstOrThrow()).status).toBe('REQUESTED');
+    // A change that does not say its status keeps it.
+    expect((await byHand(`/fake/orders/${orderSn}/returns`, { shop_id: SP1, return_sn: asked.body.return_sn, refund_amount: '17.28' })).body.status).toBe('REQUESTED');
+    app.clock.advance(MINUTE);
+    await byHand(`/fake/orders/${orderSn}/returns`, { shop_id: SP1, return_sn: asked.body.return_sn, status: 'ACCEPTED' });
+    await app.marketplaceEvents();
+    expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED', 'REFUNDED']); // the only card of its option
+    await app.providerRefunds.record((await db.refundItem.findFirstOrThrow()).id, '2.88');
+
+    // Shopee keeps 18% of what is left: 29.76 x 0.82 = 24.4032
+    await byHand(`/fake/orders/${orderSn}/complete`, { shop_id: SP1, escrow: 24.4 });
+    await app.marketplaceEvents();
+    app.clock.advance(DAY);
+    await app.settlements();
+
+    const refund = await db.refundCase.findFirstOrThrow();
+    expect([refund.status, refund.buyerRefundMyr?.toFixed(2)]).toEqual(['APPROVED', '17.28']);
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.currency} ${e.amount.toFixed(2)} = ${e.amountMyr.toFixed(2)}`).sort()).toEqual([
+      'Escrow MYR 24.40 = 24.40',
+      'Provider Refund USD 2.88 = 11.52',
+      'eSIM cost USD -2.48 = -9.92',
+      'eSIM cost USD -2.48 = -9.92',
+      'eSIM cost USD -2.88 = -11.52',
+    ]);
+    const p = (await app.profits.of((await orderOf(orderSn)).id))!;
+    expect([p.profitMyr, p.estimated]).toEqual(['4.56', false]); // 24.40 - 2 x 9.92 - 11.52 + 11.52
+  });
+
+  it('cancels an order by hand before its eSIM is bought: none is bought, and no money moves', async () => {
+    const app = await connected();
+    shopee.options.now = () => app.clock.now().getTime();
+    const { body } = await byHand('/fake/orders', { shop_id: SP1, sku: 'SP1-CN-DAY-1GB-03D', price: 14.88 });
+    await app.marketplaceEvents();
+    app.clock.advance(MINUTE);
+    expect((await byHand(`/fake/orders/${body.order_sn}/cancel`, { shop_id: SP1 })).status).toBe(200);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    expect((await orderOf(body.order_sn)).cancelledAt).not.toBeNull();
+    expect(provider.calls).toHaveLength(0);
+    expect(await statuses()).toEqual(['CANCELLED']);
+    expect(await db.financeEntry.count()).toBe(0);
+  });
+
+  it.each([
+    ['a shop that is not there', '/fake/orders', { shop_id: 1, sku: 'SP1-CN-DAY-1GB-03D' }, 'shop_id must be one of'],
+    ['an order that is not there', '/fake/orders/NOPE/cancel', { shop_id: SP1 }, 'has no order NOPE'],
+    ['an option the order does not have', null, { shop_id: SP1, sku: 'SP1-CN-DAY-1GB-04D' }, 'has no SP1-CN-DAY-1GB-04D'],
+    ['more cards than the order has', null, { shop_id: SP1, quantity: 2 }, 'has 1 of SP1-CN-DAY-1GB-03D'],
+    ['a return status Shopee does not have', null, { shop_id: SP1, status: 'MAYBE' }, 'status must be one of'],
+    ['a body that is not an object', '/fake/orders', null, 'The body must be a JSON object'],
+  ])('answers 400 to %s', async (_, path, body, message) => {
+    const app = await connected();
+    shopee.options.now = () => app.clock.now().getTime();
+    const { body: order } = await byHand('/fake/orders', { shop_id: SP1, sku: 'SP1-CN-DAY-1GB-03D', price: 14.88 });
+    await app.marketplaceEvents();
+    const answer = await byHand(path ?? `/fake/orders/${order.order_sn}/returns`, body);
+    expect([answer.status, answer.body.message]).toEqual([400, expect.stringContaining(message)]);
+  });
+});
+
 describe('Shopee prices and stock', () => {
   const models = (shopId: number, itemSku: string) =>
     [...shopee.shops.get(shopId)!.items.values()].find((i) => i.item_sku === itemSku)!.models.map((m) => [m.model_sku, m.price, m.stock]);

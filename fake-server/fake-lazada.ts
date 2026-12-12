@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { amount, ByHandMistake, byHandAnswer, field, linesOf, oneOf } from './by-hand.js';
 
 /**
  * Lazada Open Platform, in one small process, for running without an App: the calls this system
@@ -181,17 +182,7 @@ export async function startFakeLazada(options: FakeLazadaOptions): Promise<FakeL
       });
       return { html: `<!doctype html><title>Fake Lazada</title><h1>Authorize this App</h1><p>Log in as the seller:</p><ul>${links.join('')}</ul>` };
     }
-    if (path === '/fake/orders' && method === 'POST') {
-      // Not Lazada's: a buyer orders, to try the system by hand.
-      const sellerId = String(json.seller_id);
-      const order = fake.placeOrder(sellerId, {
-        order_id: String(nextId++),
-        time: now(),
-        lines: [{ sku: String(json.sku), quantity: Number(json.quantity ?? 1) }],
-      });
-      await fake.push(sellerId, order.order_id);
-      return { body: { order_id: order.order_id } };
-    }
+    if (path.startsWith('/fake/') && method === 'POST') return byHandAnswer(json, (fields) => byHand(path, fields));
     if (!path.startsWith('/rest/')) return { status: 404, body: { code: 'InvalidApiPath', message: 'Not found' } };
 
     const api = path.slice('/rest'.length);
@@ -314,6 +305,75 @@ export async function startFakeLazada(options: FakeLazadaOptions): Promise<FakeL
       default:
         return refuse('InvalidApiPath', `Unknown path ${api}`);
     }
+  }
+
+  /**
+   * Not Lazada's: what a buyer or Lazada does, asked for by hand to try the system. Lazada then
+   * pushes the order to us, as it would; a finance transaction is only read, once a day.
+   */
+  async function byHand(path: string, body: Record<string, unknown>): Promise<Answer> {
+    const sellerId = field(body, 'seller_id', sellers.size === 1 ? [...sellers.keys()][0] : undefined);
+    const seller = sellers.get(sellerId);
+    if (!seller) throw new ByHandMistake(`seller_id must be one of ${[...sellers.keys()].join(', ')}`);
+    if (path === '/fake/orders') {
+      // Not our counter: the system would take an order made again after a restart for the same.
+      const order = fake.placeOrder(sellerId, { order_id: `${Date.now()}${nextId++}`, time: now(), lines: linesOf(body) });
+      await fake.push(sellerId, order.order_id);
+      return { body: { order_id: order.order_id, order_item_ids: seller.orders.get(order.order_id)!.items.map((item) => item.order_item_id) } };
+    }
+    const [, orderId, action] = /^\/fake\/orders\/([^/]+)\/(reverses|items|transactions)$/.exec(path) ?? [];
+    const found = orderId ? seller.orders.get(orderId) : undefined;
+    if (!action) throw new ByHandMistake(`Unknown path ${path}`);
+    if (!found) throw new ByHandMistake(`Seller ${sellerId} has no order ${orderId}`);
+    const itemOf = (id: string) => {
+      const item = found.items.find((i) => i.order_item_id === id);
+      if (!item) throw new ByHandMistake(`Order ${orderId} has no order item ${id}: ${found.items.map((i) => i.order_item_id).join(', ')}`);
+      return item;
+    };
+
+    if (action === 'transactions') {
+      const row: LazadaTransaction = {
+        transaction_number: `FAKE-${Date.now()}-${nextId++}`,
+        amount: amount(body, 'amount').toFixed(2),
+        fee_name: field(body, 'fee_name'),
+        transaction_type: field(body, 'fee_name'),
+        paid_status: oneOf(body, 'paid_status', ['Paid', 'Not paid'] as const, 'Paid'),
+        transaction_date: new Date(now() + MALAYSIA).toISOString().slice(0, 10),
+      };
+      fake.putTransaction(sellerId, found.order.order_id, row);
+      return { body: { order_id: orderId, transaction_number: row.transaction_number } };
+    }
+    if (action === 'items') {
+      const ids = body.order_item_ids === undefined ? found.items.map((i) => i.order_item_id) : body.order_item_ids;
+      if (!Array.isArray(ids) || ids.length === 0) throw new ByHandMistake('order_item_ids must be a list of order item ids');
+      for (const id of ids) itemOf(String(id));
+      const status = oneOf(body, 'status', ITEM_STATUSES);
+      fake.updateItems(sellerId, found.order.order_id, now(), status, ids.map(String));
+      await fake.push(sellerId, found.order.order_id);
+      return { body: { order_id: orderId, order_item_ids: ids, status } };
+    }
+    // A reverse order of one line: the buyer asks for a refund, a return or a cancellation, and Lazada decides.
+    const reverseId = field(body, 'reverse_order_id', `RV${Date.now()}${nextId++}`);
+    const before = seller.reverses.get(reverseId);
+    const earlier = before?.lines[0];
+    if (before && before.trade_order_id !== found.order.order_id) throw new ByHandMistake(`Reverse order ${reverseId} is of order ${before.trade_order_id}`);
+    const item = itemOf(field(body, 'order_item_id', earlier?.trade_order_line_id ?? (found.items.length === 1 ? found.items[0]!.order_item_id : undefined)));
+    if (earlier && earlier.trade_order_line_id !== item.order_item_id) throw new ByHandMistake(`Reverse order ${reverseId} is for order item ${earlier.trade_order_line_id}`);
+    const line: LazadaReverseLine = {
+      reverse_order_line_id: earlier?.reverse_order_line_id ?? `RL${Date.now()}${nextId++}`,
+      trade_order_line_id: item.order_item_id,
+      reverse_status: oneOf(body, 'status', REVERSE_STATUSES, earlier?.reverse_status ?? 'REFUND_INIT'),
+      refund_amount: Math.round(amount(body, 'refund_amount', earlier ? earlier.refund_amount / 100 : Number(item.paid_price)) * 100),
+    };
+    fake.putReverse(sellerId, {
+      reverse_order_id: reverseId,
+      trade_order_id: found.order.order_id,
+      request_type: oneOf(body, 'request_type', REQUEST_TYPES, before?.request_type ?? 'ONLY_REFUND'),
+      time: now(),
+      lines: [line],
+    });
+    await fake.push(sellerId, found.order.order_id, 10);
+    return { body: { order_id: orderId, reverse_order_id: reverseId, reverse_order_line_id: line.reverse_order_line_id, status: line.reverse_status } };
   }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -457,3 +517,12 @@ export async function startFakeLazada(options: FakeLazadaOptions): Promise<FakeL
   };
   return fake;
 }
+
+/** What a person may set by hand, as Lazada names them. */
+const ITEM_STATUSES = ['pending', 'ready_to_ship', 'shipped', 'delivered', 'canceled', 'returned', 'failed', 'lost'] as const;
+const REQUEST_TYPES = ['ONLY_REFUND', 'RETURN', 'CANCEL'] as const;
+const REVERSE_STATUSES = [
+  'REQUEST_INITIATE', 'REFUND_INIT', 'CANCEL_INIT', 'RTM_INIT', 'RTM_RECEIVE_ITEM',
+  'CANCEL_SUCCESS', 'CANCEL_REFUND_ISSUED', 'REFUND_PENDING', 'REFUND_SUCCESS', 'RTW_REFUND_PENDING',
+  'REQUEST_REJECT', 'REQUEST_CANCEL', 'RTM_CANCELED', 'RTW_CANCELED', 'RTW_REJECT', 'REFUND_REJECTED',
+] as const;
