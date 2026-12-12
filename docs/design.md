@@ -237,6 +237,8 @@ The message says which card it is ("Card 1 of 3", counted across the same SKU in
 
 **Who approves.** Shopee and Lazada refunds are decided in their seller centers, and we follow the result. Website refunds are decided in our admin pages. An admin can also open one, for example when we cannot supply the eSIM.
 
+**Once per card.** A Lazada order item is one card, and is refunded at most once: the platform reports its items and its reverse order lines apart, in any order, so a refunded item is one refund of its own that carries on the request it answers.
+
 **Which card.** On the website, the buyer picks. On Shopee and Lazada, an admin picks, because the platform only reports a quantity. Until then the system holds the card that costs us least (not bought, then not delivered, then unused). With no choice to make, it picks by itself. **Nothing is terminated or hidden for good until the card is confirmed.**
 
 **Has it been used?**

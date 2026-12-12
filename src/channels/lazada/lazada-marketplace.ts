@@ -136,6 +136,8 @@ const products = z.object({
 type LazadaOrder = z.infer<typeof orderAnswer>['data'];
 type LazadaItem = z.infer<typeof itemsAnswer>['data'][number];
 type ReverseOrder = z.infer<typeof reversePage>['result']['items'][number];
+/** A reverse order line, with the request type of its reverse order. */
+type Line = ReverseOrder['reverse_order_lines'][number] & { request_type: ReverseOrder['request_type'] };
 
 /**
  * A Lazada shop, through Lazada Open Platform. Its field names stay in this folder. Lazada lists
@@ -186,48 +188,53 @@ export class LazadaMarketplace implements MarketplaceAdapter {
   }
 
   /**
-   * Every refund of the order, one for each line of a reverse order: Lazada decides each line on
-   * its own. An item Lazada cancelled without a reverse order is refunded too: a cancellation
-   * before shipping has none.
+   * Every refund of the order. A reverse order line is a request, and Lazada decides each on its
+   * own; an order item, which is one card, is refunded at most once. Once Lazada has refunded an
+   * item, by a line it approved or by cancelling or taking back the item, which says no line, it is
+   * one refund of that item, whatever order its lines are read in. That refund carries on the
+   * request it answers, the first not refused, with the card it holds; a line approving it is part
+   * of it, and any later request still open has had its answer, and ends. A refused one stays.
    */
   async fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]> {
     if (!(await this.order(shop, externalOrderId))) return [];
     const items = await this.items(shop, externalOrderId);
-    const itemOf = new Map(items.map((item) => [item.order_item_id, item]));
-    const lines = (await this.reverseOrders(shop, { trade_order_id: externalOrderId })).flatMap((reverse) =>
-      reverse.reverse_order_lines.map((line) => ({ ...line, request_type: reverse.request_type })),
-    );
-    // An item's status speaks for its latest line only: an earlier one may have been withdrawn.
-    const created = (line: (typeof lines)[number]) => line.return_order_line_gmt_create ?? 0;
-    const latest = new Map<string, string>();
-    for (const line of [...lines].sort((a, b) => created(a) - created(b) || a.reverse_order_line_id.localeCompare(b.reverse_order_line_id))) {
-      latest.set(line.trade_order_line_id, line.reverse_order_line_id);
-    }
-    const refunds: ChannelRefund[] = lines.map((line) => {
-      const item = latest.get(line.trade_order_line_id) === line.reverse_order_line_id ? itemOf.get(line.trade_order_line_id) : undefined;
-      // A cancelled item gets back what was paid for it, when its line does not say.
-      const cancelled = item?.status === 'canceled' ? item.paid_price : null;
-      return {
-        externalRefundId: line.reverse_order_line_id,
-        // The item's cancellation, read before this line existed: the same refund.
-        ...(item ? { replaces: cancellationOf(item.order_item_id) } : {}),
-        status: refundStatus(line.reverse_status, item?.status),
-        reason: line.reason_text ?? line.reason_code ?? line.request_type ?? null,
-        totalMyr: line.refund_amount?.gt(0) ? line.refund_amount : cancelled,
-        requestedAt: line.return_order_line_gmt_create ? new Date(line.return_order_line_gmt_create) : this.clock.now(),
-        items: [{ externalItemId: line.trade_order_line_id, quantity: 1 }],
-      };
+    const created = (line: Line) => line.return_order_line_gmt_create ?? 0;
+    const lines = (await this.reverseOrders(shop, { trade_order_id: externalOrderId }))
+      .flatMap((reverse) => reverse.reverse_order_lines.map((line) => ({ ...line, request_type: reverse.request_type })))
+      .sort((a, b) => created(a) - created(b) || a.reverse_order_line_id.localeCompare(b.reverse_order_line_id));
+    const request = (line: Line, status: ChannelRefund['status']): ChannelRefund => ({
+      externalRefundId: line.reverse_order_line_id,
+      status,
+      reason: line.reason_text ?? line.reason_code ?? line.request_type ?? null,
+      totalMyr: line.refund_amount?.gt(0) ? line.refund_amount : null,
+      requestedAt: line.return_order_line_gmt_create ? new Date(line.return_order_line_gmt_create) : this.clock.now(),
+      items: [{ externalItemId: line.trade_order_line_id, quantity: 1 }],
     });
+
+    const refunds: ChannelRefund[] = [];
     for (const item of items) {
-      if (item.status !== 'canceled' || refunds.some((r) => r.items[0]!.externalItemId === item.order_item_id)) continue;
-      refunds.push({
-        externalRefundId: cancellationOf(item.order_item_id),
-        status: 'APPROVED',
-        reason: item.reason || 'Cancelled',
-        totalMyr: item.paid_price,
-        requestedAt: item.updated_at ?? item.created_at,
-        items: [{ externalItemId: item.order_item_id, quantity: 1 }],
-      });
+      const ofItem = lines.filter((line) => line.trade_order_line_id === item.order_item_id);
+      const refused = ofItem.filter((line) => lineStatus(line.reverse_status) === 'REJECTED');
+      const notRefused = ofItem.filter((line) => !refused.includes(line));
+      const approving = notRefused.filter((line) => lineStatus(line.reverse_status) === 'APPROVED');
+      if (item.status !== 'canceled' && item.status !== 'returned' && approving.length === 0) {
+        refunds.push(...ofItem.map((line) => request(line, lineStatus(line.reverse_status))));
+        continue;
+      }
+      const id = refundOfItem(item.order_item_id);
+      // The first request not refused is the one answered, whatever came after it: so it stays the same.
+      const [answer, ...after] = notRefused;
+      const said = answer
+        ? { ...request(answer, 'APPROVED'), replaces: answer.reverse_order_line_id }
+        : { status: 'APPROVED' as const, reason: item.reason || 'Cancelled', requestedAt: item.updated_at ?? item.created_at };
+      // What a line approving it says, or the request it answers, or else what was paid for the item.
+      const amount = [...approving, ...notRefused].find((line) => line.refund_amount?.gt(0))?.refund_amount ?? item.paid_price;
+      refunds.push(
+        ...refused.map((line) => request(line, 'REJECTED')),
+        // Answered by the item's refund: each ends, letting go of a card it may hold.
+        ...after.map((line) => ({ ...request(line, 'REJECTED'), reason: `Refunded once, as ${id}` })),
+        { ...said, externalRefundId: id, totalMyr: amount, items: [{ externalItemId: item.order_item_id, quantity: 1 }] },
+      );
     }
     return refunds;
   }
@@ -410,16 +417,11 @@ function channelOrder(order: LazadaOrder, items: LazadaItem[]): ChannelOrder {
 const APPROVED = ['CANCEL_SUCCESS', 'CANCEL_REFUND_ISSUED', 'REFUND_PENDING', 'REFUND_SUCCESS', 'RTW_REFUND_PENDING'];
 const REJECTED = ['REQUEST_REJECT', 'REQUEST_CANCEL', 'RTM_CANCELED', 'RTW_CANCELED', 'RTW_REJECT', 'REFUND_REJECTED'];
 
-/** Our id for the refund of an item Lazada cancelled, until a reverse order line says its own. */
-const cancellationOf = (orderItemId: string) => `cancel-${orderItemId}`;
+/** Our id for the one refund of an order item that Lazada refunded. */
+const refundOfItem = (orderItemId: string) => `item-${orderItemId}`;
 
-/**
- * A reverse order line as we follow it. Lazada decides. An item Lazada reports as returned or
- * cancelled is refunded by its latest line, whatever that line says: a return to the seller has no
- * status of its own for the refund. Without an item status, the line speaks for itself.
- */
-function refundStatus(reverseStatus: string | null | undefined, itemStatus: string | undefined): ChannelRefund['status'] {
-  if (itemStatus === 'returned' || itemStatus === 'canceled') return 'APPROVED';
+/** What a reverse order line says by itself, without its item's status. */
+function lineStatus(reverseStatus: string | null | undefined): ChannelRefund['status'] {
   if (reverseStatus && APPROVED.includes(reverseStatus)) return 'APPROVED';
   if (reverseStatus && REJECTED.includes(reverseStatus)) return 'REJECTED';
   return 'REQUESTED';

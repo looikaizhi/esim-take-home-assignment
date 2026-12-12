@@ -58,6 +58,9 @@ const todo = async (app: LazadaApp): Promise<TodoEntry[]> => (await (await logIn
 const orderOf = (externalOrderId: string) => db.order.findFirstOrThrow({ where: { externalOrderId, shop: { code: 'LZ1' } }, include: { items: true } });
 /** Lazada's id of the order's n-th order item. */
 const lineOf = (orderId: string, n = 0) => lazada.sellers.get(LZ1)!.orders.get(orderId)!.items[n]!.order_item_id;
+/** Each refund saved, by its id: a reverse order line's, or an item's once Lazada refunded it. */
+const refundsSaid = async () =>
+  (await db.refundCase.findMany()).map((r) => [r.externalRefundId, r.status, r.buyerRefundMyr?.toFixed(2)]).sort(([a], [b]) => (a! < b! ? -1 : 1));
 
 describe("Lazada's request signature", () => {
   it("is the one in Lazada's own example", () => {
@@ -382,7 +385,7 @@ describe('Lazada refunds and money', () => {
     });
     expect(await statuses()).toEqual(['DELIVERED', 'DELIVERED', 'DELIVERED']); // which card is for an admin to say
     const refund = await db.refundCase.findFirstOrThrow();
-    expect([refund.externalRefundId, refund.status]).toEqual(['RL1', 'APPROVED']);
+    expect([refund.externalRefundId, refund.status]).toEqual([`item-${lineOf(ORDER, 1)}`, 'APPROVED']); // one refund of the item
     await app.admin.post(`refunds/${refund.id}/confirm`, { cards: [(await cardsOf(db))[1]!.id] }).expect(204);
     await app.providerRefunds.record((await db.refundItem.findFirstOrThrow({ where: { activeUnitId: { not: null } } })).id, '2.48');
     await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'delivered', [lineOf(ORDER, 0), lineOf(ORDER, 2)]));
@@ -425,7 +428,7 @@ describe('Lazada refunds and money', () => {
 
     const refunds = await db.refundCase.findMany({ include: { items: { where: { activeUnitId: { not: null } } } } });
     expect(refunds.map((r) => [r.externalRefundId, r.status, r.buyerRefundMyr?.toFixed(2), r.items.map((i) => [i.esimUnitId, Boolean(i.pickedAt)])])).toEqual([
-      ['RL1', 'APPROVED', '14.88', [[cancelled, true]]],
+      [`item-${lineOf(ORDER, 1)}`, 'APPROVED', '14.88', [[cancelled, true]]],
     ]);
     await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'delivered', [lineOf(ORDER, 0), lineOf(ORDER, 2)]));
     for (let i = 0; i < 2; i++) {
@@ -462,7 +465,7 @@ describe('Lazada refunds and money', () => {
     expect(provider.calls).toHaveLength(bought);
     // Held, not bought, until an admin confirms which card the refund is for.
     expect(await statuses()).toEqual(['QUEUED', ...Array(bought).fill('DELIVERED')]);
-    expect((await db.refundCase.findMany()).map((r) => [r.externalRefundId, r.status])).toEqual([['RL1', 'APPROVED']]);
+    expect((await db.refundCase.findMany()).map((r) => [r.externalRefundId, r.status])).toEqual([[`item-${lineOf(ORDER, 0)}`, 'APPROVED']]);
     expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
     expect(await ledger()).toEqual(ledgerRows);
   });
@@ -478,12 +481,86 @@ describe('Lazada refunds and money', () => {
 
     expect(provider.calls).toHaveLength(1);
     expect(await statuses()).toEqual(['QUEUED', 'QUEUED', 'DELIVERED']);
-    expect((await db.refundCase.findMany({ orderBy: { externalRefundId: 'asc' } })).map((r) => [r.externalRefundId, r.status])).toEqual([
-      ['RL1', 'APPROVED'],
-      ['RL2', 'APPROVED'],
+    expect((await refundsSaid()).map(([id, status]) => [id, status])).toEqual([
+      [`item-${lineOf(ORDER, 0)}`, 'APPROVED'],
+      [`item-${lineOf(ORDER, 1)}`, 'APPROVED'],
     ]);
     expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(2);
     expect(await ledger()).toEqual([cost]);
+  });
+
+  it.each([
+    { when: 'before it is bought', delivered: false, bought: 1 },
+    { when: 'once it is delivered', delivered: true, bought: 2 },
+  ])('1 of 2 refused a cancellation, then cancelled, its reverse order read later, $when: refunded once', async ({ delivered, bought }) => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    if (delivered) await bringEsims(app);
+
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'REQUEST_REJECT', 1488, 0, '1'), 10);
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]));
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 0, '2'), 10);
+    await bringEsims(app);
+
+    expect(await refundsSaid()).toEqual([
+      ['RL1', 'REJECTED', '14.88'],
+      [`item-${lineOf(ORDER, 0)}`, 'APPROVED', '14.88'],
+    ]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect(provider.calls).toHaveLength(bought);
+    expect(await ledger()).toEqual(Array(bought).fill(cost));
+  });
+
+  it('1 of 2 asked to be refunded, approved as Lazada cancels it, then its cancellation read: refunded once, the same card', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488, 0, '1'), 10);
+    const [held] = await db.refundItem.findMany({ where: { activeUnitId: { not: null } } });
+    await app.admin.post(`refunds/${held!.refundCaseId}/confirm`, { cards: [held!.esimUnitId] }).expect(204);
+
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]));
+    await changes(app, ORDER, () => reverse(app, 'CANCEL', 'CANCEL_SUCCESS', 1488, 0, '2'), 10);
+
+    const refunds = await db.refundCase.findMany({ include: { items: { where: { activeUnitId: { not: null } } } } });
+    // The cancellation's own line has its answer in the item's refund: it ends, holding nothing.
+    expect(refunds.map((r) => [r.externalRefundId, r.status, r.reason, r.items.map((i) => [i.esimUnitId, Boolean(i.pickedAt)])]).sort(([a], [b]) => (a! < b! ? -1 : 1))).toEqual([
+      ['RL2', 'REJECTED', `Refunded once, as item-${lineOf(ORDER, 0)}`, []],
+      [`item-${lineOf(ORDER, 0)}`, 'APPROVED', 'Change of mind', [[held!.esimUnitId, true]]], // the request it answers
+    ]);
+    expect((await cardsOf(db)).map((c) => (c.id === held!.esimUnitId ? `held ${c.status}` : c.status)).sort()).toEqual(['DELIVERED', 'held REFUNDED']);
+    expect(provider.calls).toHaveLength(2);
+    expect(await ledger()).toEqual([cost, cost]);
+  });
+
+  it('1 of 2 refunded by two lines that Lazada approves, with its item still delivered: refunded once', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488, 0, '1'), 10);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488, 0, '2'), 10);
+
+    expect(await refundsSaid()).toEqual([
+      ['RL2', 'REJECTED', '14.88'], // part of the item's one refund
+      [`item-${lineOf(ORDER)}`, 'APPROVED', '14.88'],
+    ]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect(provider.calls).toHaveLength(2);
+    expect(await ledger()).toEqual([cost, cost]);
+  });
+
+  it('1 of 2 taken back without a reverse order: refunded once, for what was paid for it', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'returned', [lineOf(ORDER, 1)]));
+
+    expect(await refundsSaid()).toEqual([[`item-${lineOf(ORDER, 1)}`, 'APPROVED', '14.88']]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect(provider.calls).toHaveLength(2);
+    expect(await ledger()).toEqual([cost, cost]);
   });
 
   it('rejected, lets the card go on', async () => {
@@ -520,9 +597,9 @@ describe('Lazada refunds and money', () => {
       lazada.updateItems(LZ1, ORDER, now(app), 'returned');
     });
 
-    expect((await db.refundCase.findMany({ orderBy: { externalRefundId: 'asc' } })).map((r) => [r.externalRefundId, r.status])).toEqual([
+    expect((await refundsSaid()).map(([id, status]) => [id, status])).toEqual([
       ['RL1', 'REJECTED'],
-      ['RL2', 'APPROVED'],
+      [`item-${lineOf(ORDER)}`, 'APPROVED'],
     ]);
     expect(await statuses()).toEqual(['REFUNDED']);
     expect((await orderOf(ORDER)).reviewNote).toBeNull();
@@ -575,7 +652,7 @@ describe('the fake Lazada, by hand', () => {
 
     const [refund, ...others] = await db.refundCase.findMany();
     expect(others).toEqual([]);
-    expect([refund!.externalRefundId, refund!.status, refund!.buyerRefundMyr?.toFixed(2)]).toEqual([reversed.body.reverse_order_line_id, 'APPROVED', '14.88']);
+    expect([refund!.externalRefundId, refund!.status, refund!.buyerRefundMyr?.toFixed(2)]).toEqual([`item-${cancelled}`, 'APPROVED', '14.88']);
     await app.admin.post(`refunds/${refund!.id}/confirm`, { cards: [(await cardsOf(db))[1]!.id] }).expect(204);
     await app.providerRefunds.record((await db.refundItem.findFirstOrThrow({ where: { activeUnitId: { not: null } } })).id, '2.48');
     await byHand(`/fake/orders/${order.order_id}/items`, { status: 'delivered', order_item_ids: [kept] });
