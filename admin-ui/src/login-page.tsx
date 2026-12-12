@@ -1,6 +1,8 @@
-import { Alert, Button, Card, Flex, Form, Input, Typography } from 'antd';
+import { Alert, Button, Form, Input } from 'antd';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useState } from 'react';
 import { post } from './client.js';
+import { Brand, Mark } from './ui.js';
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [error, setError] = useState<string>();
@@ -17,21 +19,30 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
     }
   };
   return (
-    <Flex align="center" justify="center" style={{ minHeight: '100vh', padding: 16 }}>
-      <Card style={{ width: 360 }}>
-        <Typography.Title level={3} style={{ marginTop: 0 }}>
-          eSIM admin
-        </Typography.Title>
-        <Form layout="vertical" onFinish={(values: { password: string }) => void logIn(values)}>
+    <>
+      <header className="site-header">
+        <div className="bar">
+          <Brand />
+        </div>
+      </header>
+      <main className="login panel">
+        <Mark />
+        <h1>Log in to eSIM admin</h1>
+        <Form layout="vertical" onFinish={logIn} requiredMark={false}>
           <Form.Item name="password" label="Password" rules={[{ required: true, message: 'Enter the password' }]}>
-            <Input.Password autoFocus autoComplete="current-password" />
+            <Input.Password
+              prefix={<LockKeyhole size={16} />}
+              placeholder="Enter your password"
+              autoFocus
+              autoComplete="current-password"
+            />
           </Form.Item>
           {error && <Alert type="error" title={error} showIcon style={{ marginBottom: 16 }} />}
           <Button type="primary" htmlType="submit" loading={busy} block>
-            Log in
+            Log in <ArrowRight size={16} />
           </Button>
         </Form>
-      </Card>
-    </Flex>
+      </main>
+    </>
   );
 }

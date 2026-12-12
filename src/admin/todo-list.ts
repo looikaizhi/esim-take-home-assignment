@@ -291,6 +291,7 @@ export class TodoList {
         id,
         urgency: first.kind === 'push-error' ? 'other' : 'money',
         title: titles[first.kind],
+        shopCode: first.shopCode,
         detail: `${first.sku ?? `${first.shopCode} ${first.listingCode}`}: ${first.detail}${more}`,
         order: null,
         since: null,
@@ -333,6 +334,7 @@ export class TodoList {
       const ended = !connected || ends! <= this.clock.now();
       entries.push({
         id: `authorize:${shop.id}`,
+        shopCode: shop.code,
         urgency: ended ? 'buyer' : 'other',
         title: ended ? `A ${channelNames[shop.channel]} shop needs authorization` : `${channelNames[shop.channel]} authorization ends soon`,
         detail: ended
@@ -358,6 +360,7 @@ export class TodoList {
     }
     return shops.map((shop) => ({
       id: `silent:${shop.id}`,
+      shopCode: shop.code,
       urgency: 'other',
       title: 'A shop cannot be asked for its orders',
       detail: shop.name,

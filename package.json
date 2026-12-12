@@ -20,12 +20,14 @@
     "demo": "npm run build:server && node dist/demo/main.js"
   },
   "dependencies": {
+    "@fontsource-variable/public-sans": "^5.3.1",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "antd": "^6.7.3",
+    "lucide-react": "^1.91.0",
     "prisma": "7.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

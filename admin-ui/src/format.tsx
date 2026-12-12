@@ -1,9 +1,8 @@
 import { Space, Tag, Typography } from 'antd';
 import type { Channel, OrderRef, RefundEffect, UnitStatus, Usage } from '../../src/admin/api.js';
-import { go } from './route.js';
+import { Globe } from 'lucide-react';
 
 export const channels: Record<Channel, string> = { SHOPEE: 'Shopee', LAZADA: 'Lazada', WEBSITE: 'Website' };
-const channelColors: Record<Channel, string> = { SHOPEE: 'orange', LAZADA: 'purple', WEBSITE: 'blue' };
 
 const malaysia = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kuala_Lumpur',
@@ -28,16 +27,39 @@ export function ago(iso: string): string {
 /** "-28.00" as "−RM 28.00". */
 export const ringgit = (amount: string) => (amount.startsWith('-') ? `−RM ${amount.slice(1)}` : `RM ${amount}`);
 
-export function ShopTag({ shop: { channel, shopCode } }: { shop: { channel: Channel; shopCode: string } }) {
-  return <Tag color={channelColors[channel]}>{channel === 'WEBSITE' ? channels[channel] : `${channels[channel]} ${shopCode}`}</Tag>;
+export function ChannelLabel({ channel, code }: { channel: Channel; code?: string }) {
+  return (
+    <span className="channel">
+      {channel === 'WEBSITE' ? (
+        <Globe color="#397bd5" size={17} />
+      ) : channel === 'SHOPEE' ? (
+        <svg aria-hidden="true" width="17" height="18" viewBox="0 0 20 22">
+          <path d="M1 6H19L18 19Q18 21 16 21H4Q2 21 2 19Z" fill="#ef522b" />
+          <path d="M6 7V5A4 4 0 0 1 14 5V7" fill="none" stroke="#ef522b" strokeWidth="1.6" />
+          <path d="M13 10Q8 7 7.5 11Q7.5 12.5 10 13T13 15.5Q12 19 6.8 16.3" fill="none" stroke="white" strokeWidth="1.4" />
+        </svg>
+      ) : (
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+          <path fill="#ec386e" d="M0 5 6 1 10 3 14 1 20 5 10 12Z" />
+          <path fill="#ff8521" d="M0 5 10 10 10 19 0 13Z" />
+          <path fill="#7434cb" d="M20 5 10 10 10 19 20 13Z" />
+        </svg>
+      )}
+      {channels[channel]}
+      {channel !== 'WEBSITE' && code ? ' ' + code : ''}
+    </span>
+  );
+}
+
+export function ShopTag({ shop }: { shop: Pick<OrderRef, 'channel' | 'shopCode'> }) {
+  return <ChannelLabel channel={shop.channel} code={shop.shopCode} />;
 }
 
 export function OrderLink({ order }: { order: OrderRef }) {
   return (
-    <Space size={4} wrap>
-      <Typography.Link onClick={() => go('orders', order.id)}>{order.externalOrderId}</Typography.Link>
-      <ShopTag shop={order} />
-    </Space>
+    <a className="order-number" href={`#/orders/${order.id}`}>
+      {order.externalOrderId}
+    </a>
   );
 }
 
@@ -85,7 +107,7 @@ export function UsageTag({ usage }: { usage: Usage }) {
 export function Copyable({ text }: { text: string | null }) {
   if (!text) return <>–</>;
   return (
-    <Typography.Text copyable code style={{ whiteSpace: 'nowrap' }}>
+    <Typography.Text copyable code className="identifier">
       {text}
     </Typography.Text>
   );
@@ -93,11 +115,11 @@ export function Copyable({ text }: { text: string | null }) {
 
 export function Profit({ amount, estimated }: { amount: string; estimated: boolean }) {
   return (
-    <Space size={4}>
-      {estimated && <Tag>estimated</Tag>}
+    <div className="profit-value">
+      {estimated && <small>Estimated</small>}
       <Typography.Text type={amount.startsWith('-') ? 'danger' : undefined} strong>
         {ringgit(amount)}
       </Typography.Text>
-    </Space>
+    </div>
   );
 }

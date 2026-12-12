@@ -1,60 +1,162 @@
-import { Alert, Button, Card, Empty, Flex, Popconfirm, Space, Spin, Typography } from 'antd';
+import { Alert, App, Button, Dropdown, Empty, Select, Skeleton, type MenuProps } from 'antd';
+import {
+  ArrowDownUp,
+  ArrowUpRight,
+  ChevronDown,
+  Clock3,
+  Ellipsis,
+  FileText,
+  HandCoins,
+  KeyRound,
+  ListChecks,
+  MailCheck,
+  PackageOpen,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShoppingBag,
+  Store,
+  Tags,
+  Wallet,
+} from 'lucide-react';
 import { useState } from 'react';
-import type { ProviderRefundDetail, TodoEntry } from '../../src/admin/api.js';
-import { ActionButton, copy, useAct } from './act.js';
-import { post, type Loaded } from './client.js';
+import type { ProviderRefundDetail, ShopOption, TodoAction, TodoEntry } from '../../src/admin/api.js';
+import { copy, useAct } from './act.js';
+import { post, useLoad, type Loaded } from './client.js';
 import { OpenRefundDialog, PriceDialog, ProductDialog, ProviderRefundDialog } from './dialogs.js';
-import { ago, OrderLink } from './format.js';
+import { ago, ShopTag, ChannelLabel } from './format.js';
 import { forProvider, pathOf } from './provider-refunds.js';
 import { go } from './route.js';
+import { Count, Heading } from './ui.js';
+import './todo.css';
 
-const sections: { urgency: TodoEntry['urgency']; title: string; color: string }[] = [
-  { urgency: 'buyer', title: 'A buyer is waiting', color: '#dc2626' },
-  { urgency: 'money', title: 'Money at risk', color: '#d97706' },
-  { urgency: 'other', title: 'Everything else', color: '#6b7280' },
-];
+const sections = [
+  ['buyer', 'Buyers waiting', Clock3],
+  ['money', 'Money at risk', Wallet],
+  ['other', 'Other tasks', ListChecks],
+] as const;
+
+const icons = {
+  'purchase-failed': ShoppingBag,
+  'result-unknown': Search,
+  'pick-product': PackageOpen,
+  'mark-reviewed': FileText,
+  'open-order': ShoppingBag,
+  'open-refund': RotateCcw,
+  'contact-provider': MailCheck,
+  'provider-refund': HandCoins,
+  price: Tags,
+  'sync-products': RefreshCw,
+  'retry-event': MailCheck,
+  'authorize-shop': KeyRound,
+  'poll-shop': Store,
+} satisfies Record<TodoAction['kind'], typeof Store>;
+
+const shopOf = (entry: TodoEntry) => entry.order?.shopCode ?? entry.shopCode;
 
 export function TodoPage({ todo }: { todo: Loaded<TodoEntry[]> }) {
   const { data: entries, error, reload } = todo;
+  const shops = useLoad<ShopOption[]>('shops');
+  const [shop, setShop] = useState('');
+  const [newest, setNewest] = useState(false);
+  const [collapsed, setCollapsed] = useState<Partial<Record<TodoEntry['urgency'], boolean>>>({});
+  const rows = entries?.filter((entry) => !shop || shopOf(entry) === shop) ?? [];
+  if (newest) rows.reverse();
   return (
-    <Flex vertical gap={24}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        To-do
-      </Typography.Title>
-      {error && <Alert type="error" title={error} showIcon />}
-      {!entries && !error && <Spin />}
-      {entries?.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Nothing needs you right now" />}
-      {sections.map(({ urgency, title, color }) => {
-        const own = entries?.filter((entry) => entry.urgency === urgency) ?? [];
-        if (own.length === 0) return null;
+    <>
+      <Heading title="To-do">
+        <Select
+          aria-label="Shop"
+          className="shop-filter"
+          prefix={<Store size={16} />}
+          value={shop}
+          onChange={setShop}
+          options={[{ value: '', label: 'All shops' }, ...(shops.data ?? []).map((s) => ({ value: s.code, label: s.name }))]}
+        />
+        <Button icon={<ArrowDownUp size={15} />} onClick={() => setNewest(!newest)}>
+          {newest ? 'Newest first' : 'Oldest first'}
+        </Button>
+      </Heading>
+      {(error || shops.error) && (
+        <Alert
+          type="error"
+          title={error ?? shops.error}
+          action={<Button onClick={() => void Promise.all([reload(), shops.reload()])}>Try again</Button>}
+          showIcon
+        />
+      )}
+      {!entries && !error && <Skeleton active paragraph={{ rows: 6 }} />}
+      {entries && !rows.length && !error && (
+        <div className="panel empty-queue">
+          <Empty description="Nothing needs your attention right now">
+            {shop && <Button onClick={() => setShop('')}>Show all shops</Button>}
+          </Empty>
+        </div>
+      )}
+      {sections.map(([key, title, Icon]) => {
+        const group = rows.filter((entry) => entry.urgency === key);
+        if (!group.length) return null;
         return (
-          <section key={urgency}>
-            <Typography.Title level={5} style={{ color, marginTop: 0 }}>
-              {title} ({own.length})
-            </Typography.Title>
-            <Flex vertical gap={8}>
-              {own.map((entry) => (
-                <Card key={entry.id} size="small" style={{ borderLeft: `3px solid ${color}` }}>
-                  <Flex justify="space-between" align="center" gap={16} wrap>
-                    <div style={{ flex: '1 1 360px', minWidth: 0 }}>
-                      <Space size={8} wrap>
-                        <Typography.Text strong>{entry.title}</Typography.Text>
-                        {entry.order && <OrderLink order={entry.order} />}
-                        {entry.since && <Typography.Text type="secondary">{ago(entry.since)}</Typography.Text>}
-                      </Space>
-                      <Typography.Paragraph type="secondary" style={{ margin: 0, overflowWrap: 'anywhere' }}>
-                        {entry.detail}
-                      </Typography.Paragraph>
-                    </div>
-                    <Remedies entry={entry} reload={reload} />
-                  </Flex>
-                </Card>
-              ))}
-            </Flex>
+          <section className="task-group" key={key}>
+            <h2>
+              <button
+                className="group-title"
+                aria-expanded={!collapsed[key]}
+                onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })}
+              >
+                <Icon className={key} size={19} />
+                {title}
+                <Count>{group.length}</Count>
+                <ChevronDown size={16} />
+              </button>
+            </h2>
+            {!collapsed[key] && (
+              <div className="panel">
+                {group.map((entry) => {
+                  const Symbol = icons[entry.action.kind];
+                  const current = shops.data?.find((s) => s.code === shopOf(entry));
+                  return (
+                    <article className="task" key={entry.id}>
+                      <div className="issue">
+                        <span className="symbol">
+                          <Symbol size={19} />
+                        </span>
+                        <div>
+                          <strong>{entry.title}</strong>
+                          <p>{entry.detail}</p>
+                        </div>
+                      </div>
+                      <div className="source">
+                        {entry.order ? (
+                          <>
+                            <ShopTag shop={entry.order} />
+                            <a href={`#/orders/${entry.order.id}`}>
+                              {entry.order.externalOrderId}
+                              <ArrowUpRight size={12} />
+                            </a>
+                          </>
+                        ) : current ? (
+                          <ChannelLabel channel={current.channel} code={current.code} />
+                        ) : (
+                          entry.shopCode
+                        )}
+                        {entry.action.kind === 'price' && (
+                          <a href={`#/listings/${entry.action.listingId}`}>
+                            Open listing <ArrowUpRight size={12} />
+                          </a>
+                        )}
+                      </div>
+                      {entry.since ? <time dateTime={entry.since}>{ago(entry.since)}</time> : <span />}
+                      <Remedies entry={entry} reload={reload} />
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </section>
         );
       })}
-    </Flex>
+    </>
   );
 }
 
@@ -64,175 +166,145 @@ type Dialog =
   | { kind: 'provider-refund'; refund: ProviderRefundDetail }
   | { kind: 'price'; options: { variationId: string; sku: string; priceMyr: string }[] };
 
-/** What can be done about an entry, right here. */
+type Command = { label: string; run: () => unknown };
+
 function Remedies({ entry, reload }: { entry: TodoEntry; reload: () => Promise<void> }) {
+  const { modal } = App.useApp();
   const [dialog, setDialog] = useState<Dialog>();
+  const [busy, setBusy] = useState(false);
   const act = useAct(reload);
   const { action, order } = entry;
   const close = () => setDialog(undefined);
-
+  const extra: Command[] = [];
+  const command = (label: string, run: Command['run']) => ({ label, run });
+  const send = (path: string, message?: string) => () => act(() => post(path), message);
+  const primary = commands();
+  if (order && action.kind !== 'open-order' && action.kind !== 'mark-reviewed')
+    extra.push(command('Open order', () => go('orders', order.id)));
+  async function run(cmd: Command) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await cmd.run();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const items: MenuProps['items'] = extra.map((cmd, index) => ({ key: index, label: cmd.label, onClick: () => void run(cmd) }));
   return (
-    <Space wrap>
-      {buttons()}
+    <div className="actions">
+      <Button type={entry.urgency === 'buyer' ? 'primary' : 'default'} loading={busy} onClick={() => void run(primary)}>
+        {primary.label}
+      </Button>
+      {items.length ? (
+        <Dropdown menu={{ items }} trigger={['click']} disabled={busy} placement="bottomRight">
+          <Button type="text" aria-label={`More actions for ${entry.title}`} icon={<Ellipsis size={18} />} />
+        </Dropdown>
+      ) : (
+        <span className="menu-space" />
+      )}
       {dialog?.kind === 'product' && <ProductDialog {...dialog} onClose={close} reload={reload} />}
       {dialog?.kind === 'refund' && <OpenRefundDialog {...dialog} onClose={close} reload={reload} />}
       {dialog?.kind === 'provider-refund' && <ProviderRefundDialog {...dialog} onClose={close} reload={reload} />}
       {dialog?.kind === 'price' && <PriceDialog {...dialog} onClose={close} reload={reload} />}
-    </Space>
+    </div>
   );
 
-  function buttons() {
+  function commands(): Command {
     switch (action.kind) {
-      case 'purchase-failed':
-        return (
-          <>
-            {action.canRefund && order && (
-              <Button onClick={() => setDialog({ kind: 'refund', orderId: order.id, cardId: action.cardId })}>Refund…</Button>
-            )}
-            <Button onClick={() => setDialog({ kind: 'product', title: 'Buy another product instead', path: `cards/${action.cardId}/retry` })}>
-              Another product…
-            </Button>
-            {action.lowBalance && (
-              <ActionButton
-                onAct={() =>
-                  act(async () => `${(await post<{ retried: number }>('cards/retry-after-top-up')).retried} will be bought again in a moment`)
-                }
-              >
-                Topped up: buy all again
-              </ActionButton>
-            )}
-            <ActionButton type="primary" onAct={() => act(() => post(`cards/${action.cardId}/retry`), 'It will be bought in a moment')}>
-              Buy again
-            </ActionButton>
-          </>
-        );
+      case 'purchase-failed': {
+        const path = `cards/${action.cardId}/retry`;
+        extra.push(command('Choose another plan', () => setDialog({ kind: 'product', title: 'Choose a product', path })));
+        if (action.lowBalance)
+          extra.push(
+            command('Retry all after top-up', () =>
+              act(async () => {
+                const { retried } = await post<{ retried: number }>('cards/retry-after-top-up');
+                return `Queued ${retried} for purchase`;
+              }),
+            ),
+          );
+        if (action.canRefund && order)
+          extra.push(command('Open refund', () => setDialog({ kind: 'refund', orderId: order.id, cardId: action.cardId })));
+        return command('Buy again', send(path, 'Purchase queued'));
+      }
       case 'result-unknown':
-        return (
-          <>
-            <Popconfirm
-              title="Did you check with the provider?"
-              description="If it was bought after all, buying it again costs us a second eSIM."
-              okText="It was not bought"
-              onConfirm={() => act(() => post(`attempts/${action.attemptId}/not-bought`))}
-            >
-              <Button>It was not bought…</Button>
-            </Popconfirm>
-            <ActionButton
-              type="primary"
-              onAct={() =>
-                act(async () => {
-                  const { result } = await post<{ result: string }>(`attempts/${action.attemptId}/look-up`);
-                  if (result !== 'found') throw new Error('The provider does not know this order');
-                  return 'The provider has it: the eSIM follows, or is here already';
-                })
-              }
-            >
-              Look it up again
-            </ActionButton>
-          </>
+        extra.push(
+          command('Confirm not bought', () =>
+            modal.confirm({
+              title: 'Did you check with the provider?',
+              content: 'If it was already bought, ordering again will cost us a second eSIM.',
+              okText: 'It was not bought',
+              onOk: send(`attempts/${action.attemptId}/not-bought`),
+            }),
+          ),
+        );
+        return command('Look up order', () =>
+          act(async () => {
+            const { result } = await post<{ result: string }>(`attempts/${action.attemptId}/look-up`);
+            if (result !== 'found') throw new Error('The provider does not know this order');
+            return 'The provider has the order. The eSIM may still be on its way.';
+          }),
         );
       case 'pick-product':
-        return (
-          <Button type="primary" onClick={() => setDialog({ kind: 'product', title: 'Which product is it?', path: `items/${action.itemId}/product` })}>
-            Pick the product…
-          </Button>
+        return command('Pick product', () =>
+          setDialog({ kind: 'product', title: 'Choose a product', path: `items/${action.itemId}/product` }),
         );
       case 'mark-reviewed':
-        return (
-          <>
-            <Button onClick={() => go('orders', action.orderId)}>Open the order</Button>
-            <ActionButton type="primary" onAct={() => act(() => post(`orders/${action.orderId}/reviewed`))}>
-              Done
-            </ActionButton>
-          </>
-        );
+        extra.push(command('Mark reviewed', send(`orders/${action.orderId}/reviewed`, 'Marked as reviewed')));
+        return command('Open order', () => go('orders', action.orderId));
       case 'open-order':
-        return (
-          <Button type="primary" onClick={() => go('orders', action.orderId)}>
-            Open the order
-          </Button>
-        );
+        return command('Open order', () => go('orders', action.orderId));
       case 'open-refund':
-        return (
-          <Button type="primary" onClick={() => go('refunds', action.refundId)}>
-            Open the refund
-          </Button>
-        );
+        return command('Review refund', () => go('refunds', action.refundId));
       case 'contact-provider':
-        return (
-          <ActionButton type="primary" onAct={() => act(() => copy(forProvider(action)))}>
-            Copy for the provider
-          </ActionButton>
-        );
+        return command('Copy for provider', () => act(() => copy(forProvider(action))));
       case 'provider-refund': {
         const { refund } = action;
-        return (
-          <>
-            <ActionButton onAct={() => act(() => copy(forProvider(refund)))}>Copy for the provider</ActionButton>
-            {refund.state === 'not requested' && (
-              <ActionButton onAct={() => act(() => post(`${pathOf(refund)}/requested`))}>I have asked</ActionButton>
-            )}
-            <Button type="primary" onClick={() => setDialog({ kind: 'provider-refund', refund })}>
-              Record the amount…
-            </Button>
-          </>
-        );
+        extra.push(command('Copy for provider', () => act(() => copy(forProvider(refund)))));
+        if (refund.state === 'not requested')
+          extra.push(command('Mark requested', send(`${pathOf(refund)}/requested`, 'Marked as requested')));
+        return command('Record amount', () => setDialog({ kind: 'provider-refund', refund }));
       }
       case 'price': {
         const { listingId, approve, publish, options } = action;
-        return (
-          <>
-            <Button onClick={() => setDialog({ kind: 'price', options })}>
-              Set the price…
-            </Button>
-            <Button type={approve || publish ? 'default' : 'primary'} onClick={() => go('listings', listingId)}>
-              Open the listing
-            </Button>
-            {approve && (
-              <ActionButton type="primary" onAct={() => act(() => post('price-changes/approve', { prices: [approve] }), 'Published')}>
-                Approve
-              </ActionButton>
-            )}
-            {publish && (
-              <ActionButton type="primary" onAct={() => act(() => post(`listings/${publish}/publish`))}>
-                Publish again
-              </ActionButton>
-            )}
-          </>
-        );
+        const open = command('Open listing', () => go('listings', listingId));
+        const setPrice = command('Set price', () => setDialog({ kind: 'price', options }));
+        if (!publish && !approve && options.length === 1) {
+          extra.push(open);
+          return setPrice;
+        }
+        if (options.length) extra.push(setPrice);
+        if (approve)
+          extra.push(
+            command('Approve price', () =>
+              modal.confirm({
+                title: `Publish at RM ${approve.priceMyr}?`,
+                content: entry.detail,
+                okText: 'Approve and publish',
+                onOk: () => act(() => post('price-changes/approve', { prices: [approve] }), 'Published'),
+              }),
+            ),
+          );
+        if (publish) {
+          extra.push(open);
+          return command('Publish again', send(`listings/${publish}/publish`, 'Published'));
+        }
+        return command('Review prices', open.run);
       }
       case 'sync-products':
-        return (
-          <ActionButton type="primary" onAct={() => act(() => post('products/sync'), 'It can be read again')}>
-            Try again
-          </ActionButton>
-        );
+        return command('Try again', send('products/sync', 'Products synced'));
       case 'retry-event':
-        return (
-          <>
-            <ActionButton onAct={() => act(() => post(`events/${action.eventId}/ignore`))}>Ignore it</ActionButton>
-            <ActionButton type="primary" onAct={() => act(() => post(`events/${action.eventId}/retry`), 'It will be tried again in a moment')}>
-              Try again
-            </ActionButton>
-          </>
-        );
+        extra.push(command('Ignore event', send(`events/${action.eventId}/ignore`)));
+        return command('Try again', send(`events/${action.eventId}/retry`, 'Retry queued'));
       case 'authorize-shop':
-        return (
-          <ActionButton
-            type="primary"
-            onAct={async () => {
-              location.href = (await post<{ url: string }>(`shops/${action.shopId}/authorize`)).url;
-            }}
-          >
-            Authorize…
-          </ActionButton>
+        return command('Authorize', () =>
+          act(async () => {
+            location.href = (await post<{ url: string }>(`shops/${action.shopId}/authorize`)).url;
+          }),
         );
       case 'poll-shop':
-        return (
-          <ActionButton type="primary" onAct={() => act(() => post(`shops/${action.shopId}/poll`), 'It answers again')}>
-            Try again
-          </ActionButton>
-        );
+        return command('Try again', send(`shops/${action.shopId}/poll`, 'Shop connected'));
     }
   }
 }

@@ -1,7 +1,10 @@
-import { Alert, Button, Descriptions, Drawer, Empty, Flex, Input, Select, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
-import { useState } from 'react';
+import { Alert, Button, Drawer, Flex, Input, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Search, Store, Copy } from 'lucide-react';
+import { Heading } from './ui.js';
+import { DataTable, rowLink } from './data-table.js';
+import { useEffect, useState } from 'react';
 import type { CardDetail, Channel, OrderDetail, OrderList, OrderProfit, OrderSummary } from '../../src/admin/api.js';
-import { ActionButton, useAct } from './act.js';
+import { ActionButton, copy, useAct } from './act.js';
 import { post, useLoad } from './client.js';
 import { OpenRefundDialog, ProductDialog } from './dialogs.js';
 import { cardStatus, CardTags, channels, Copyable, OrderLink, Profit, ringgit, ShopTag, time, UsageTag } from './format.js';
@@ -16,59 +19,77 @@ const states: Record<OrderSummary['state'], [string, string]> = {
 };
 
 export function OrdersPage({ id }: { id: string | undefined }) {
+  const [queryText, setQueryText] = useState('');
   const [search, setSearch] = useState('');
+  useEffect(() => {
+    if (queryText === search) return;
+    const timer = window.setTimeout(() => {
+      setSearch(queryText);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [queryText, search]);
   const [channel, setChannel] = useState<Channel>();
   const [page, setPage] = useState(1);
   const query = new URLSearchParams({ page: String(page), search, ...(channel ? { channel } : {}) });
   const { data, error, loading, reload } = useLoad<OrderList>(`orders?${query}`);
 
   return (
-    <Flex vertical gap={16}>
-      <Flex justify="space-between" align="center" gap={16} wrap>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          Orders
-        </Typography.Title>
-        <Space wrap>
-          <Select
-            allowClear
-            placeholder="Every channel"
-            style={{ width: 150 }}
-            options={Object.entries(channels).map(([value, label]) => ({ value, label }))}
-            onChange={(value: Channel | undefined) => {
-              setChannel(value);
-              setPage(1);
-            }}
-          />
-          <Input.Search
-            allowClear
-            placeholder="Order number"
-            style={{ width: 240 }}
-            onSearch={(value) => {
-              setSearch(value);
-              setPage(1);
-            }}
-          />
-        </Space>
-      </Flex>
+    <>
+      <Heading title="Orders">
+        <Input
+          aria-label="Search order number"
+          className="search-field"
+          allowClear
+          prefix={<Search size={16} />}
+          placeholder="Search order number"
+          value={queryText}
+          onChange={(e) => setQueryText(e.target.value)}
+          onPressEnter={() => {
+            setSearch(queryText);
+            setPage(1);
+          }}
+        />
+        <Select
+          aria-label="Channel"
+          prefix={<Store size={16} />}
+          value={channel ?? ''}
+          options={[{ value: '', label: 'All channels' }, ...Object.entries(channels).map(([value, label]) => ({ value, label }))]}
+          onChange={(value: Channel | '') => {
+            setChannel(value || undefined);
+            setPage(1);
+          }}
+        />
+      </Heading>
       {error && <Alert type="error" title={error} showIcon />}
-      <Table<OrderSummary>
+      <DataTable<OrderSummary>
+        onRow={(order) => rowLink(() => go('orders', order.id))}
+        locale={{ emptyText: search || channel ? 'No orders match these filters' : 'No orders yet' }}
         rowKey="id"
         size="middle"
         loading={loading}
         dataSource={data?.orders ?? []}
-        scroll={{ x: 'max-content' }}
-        pagination={{ current: page, pageSize: 20, total: data?.total ?? 0, showSizeChanger: false, onChange: setPage }}
+
+        pagination={{
+          current: page,
+          pageSize: 20,
+          total: data?.total ?? 0,
+          showSizeChanger: false,
+          showTotal: (n, [a, b]) => `${a}–${b} of ${n} orders`,
+          onChange: setPage,
+        }}
         columns={[
           { title: 'Order', render: (_, order) => <OrderLink order={order} /> },
-          { title: 'Placed (Malaysia)', render: (_, order) => time(order.placedAt) },
+          { title: 'Shop', render: (_, order) => <ShopTag shop={order} /> },
+          { title: 'Placed (MYT)', render: (_, order) => time(order.placedAt) },
           {
-            title: 'State',
+            title: 'Status',
             render: (_, order) => (
-              <Space size={4}>
+              <Space size={4} wrap>
                 <Tag color={states[order.state][0]}>{states[order.state][1]}</Tag>
                 {order.reviewNote && (
                   <Tooltip title={order.reviewNote}>
-                    <Tag color="warning">Needs a look</Tag>
+                    <Tag color="warning">Review</Tag>
                   </Tooltip>
                 )}
               </Space>
@@ -83,7 +104,7 @@ export function OrdersPage({ id }: { id: string | undefined }) {
         ]}
       />
       <OrderDrawer id={id} onChanged={reload} />
-    </Flex>
+    </>
   );
 }
 
@@ -103,12 +124,7 @@ function OrderDrawer({ id, onChanged }: { id: string | undefined; onChanged: () 
     await Promise.all([reload(), onChanged()]);
   };
   return (
-    <Drawer
-      open={id !== undefined}
-      size="min(960px, 100vw)"
-      title={order && <Space wrap>{`Order ${order.externalOrderId}`}<ShopTag shop={order} /></Space>}
-      onClose={() => go('orders')}
-    >
+    <Drawer open={id !== undefined} size="min(855px, 100vw)" title={order && `Order ${order.externalOrderId}`} onClose={() => go('orders')}>
       {error && <Alert type="error" title={error} showIcon />}
       {!order && !error && <Spin />}
       {order && <Order order={order} reload={refresh} />}
@@ -127,7 +143,11 @@ function Order({ order, reload }: { order: OrderDetail; reload: () => Promise<vo
           type="warning"
           showIcon
           title={order.reviewNote}
-          action={<ActionButton size="small" onAct={() => act(() => post(`orders/${order.id}/reviewed`))}>Done</ActionButton>}
+          action={
+            <ActionButton size="small" onAct={() => act(() => post(`orders/${order.id}/reviewed`))}>
+              Mark reviewed
+            </ActionButton>
+          }
         />
       )}
       {order.items
@@ -138,37 +158,77 @@ function Order({ order, reload }: { order: OrderDetail; reload: () => Promise<vo
             type="warning"
             showIcon
             title={`We do not know the SKU ${item.sku}, so nothing is bought for it.`}
-            action={<Button size="small" onClick={() => setPicking(item.id)}>Pick the product…</Button>}
+            action={
+              <Button size="small" onClick={() => setPicking(item.id)}>
+                Pick the product…
+              </Button>
+            }
           />
         ))}
       {picking && (
-        <ProductDialog title="Which product is it?" path={`items/${picking}/product`} onClose={() => setPicking(undefined)} reload={reload} />
+        <ProductDialog
+          title="Which product is it?"
+          path={`items/${picking}/product`}
+          onClose={() => setPicking(undefined)}
+          reload={reload}
+        />
       )}
-      <Descriptions
-        size="small"
-        column={{ xs: 1, sm: 2, md: 3 }}
-        items={[
-          { key: 'placed', label: 'Placed', children: time(order.placedAt) },
-          { key: 'state', label: 'State', children: `${states[order.state][1]} (${order.channelStatus})` },
-          { key: 'paid', label: 'Buyer paid', children: order.buyerPaidMyr ? ringgit(order.buyerPaidMyr) : '–' },
-          { key: 'buyer', label: 'Buyer', children: [order.isRepeatBuyer ? 'Bought before' : 'New', order.buyerRegion].filter(Boolean).join(', ') },
-          ...(order.orderPage
-            ? [{ key: 'page', label: "Buyer's order page", children: <Typography.Text copyable={{ text: location.origin + order.orderPage }}>Copy its address</Typography.Text> }]
-            : []),
-        ]}
-      />
-      <section>
-        <Typography.Title level={5}>eSIMs</Typography.Title>
+      <dl className="detail-grid">
+        <div>
+          <dt>Shop</dt>
+          <dd>
+            <ShopTag shop={order} />
+          </dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd>
+            <Tag color={states[order.state][0]}>{states[order.state][1]}</Tag> <small>{order.channelStatus}</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Placed (MYT)</dt>
+          <dd>{time(order.placedAt)}</dd>
+        </div>
+        <div>
+          <dt>Buyer paid</dt>
+          <dd>{order.buyerPaidMyr ? ringgit(order.buyerPaidMyr) : '–'}</dd>
+        </div>
+        <div>
+          <dt>Buyer</dt>
+          <dd>{[order.isRepeatBuyer ? 'Returning' : 'New', order.buyerRegion].filter(Boolean).join(' · ')}</dd>
+        </div>
+        {order.orderPage && (
+          <div>
+            <dt>Buyer page</dt>
+            <dd>
+              <Button
+                type="link"
+                size="small"
+                icon={<Copy size={14} />}
+                onClick={() => void act(() => copy(location.origin + order.orderPage))}
+              >
+                Copy link
+              </Button>
+            </dd>
+          </div>
+        )}
+      </dl>
+      <section className="detail-section">
+        <h3>eSIMs</h3>
         <Cards order={order} reload={reload} />
       </section>
       {order.profit && (
-        <section>
-          <Typography.Title level={5}>Profit</Typography.Title>
+        <section className="detail-section">
+          <div className="spread">
+            <h3>Profit</h3>
+            <Profit amount={order.profit.profitMyr} estimated={order.profit.estimated} />
+          </div>
           <ProfitTable profit={order.profit} labels={labels} />
         </section>
       )}
-      <section>
-        <Typography.Title level={5}>Refunds</Typography.Title>
+      <section className="detail-section">
+        <h3>Refunds</h3>
         {order.refunds.length === 0 && <Typography.Text type="secondary">None</Typography.Text>}
         <Flex vertical gap={8}>
           {order.refunds.map((refund) => (
@@ -190,78 +250,86 @@ function Cards({ order, reload }: { order: OrderDetail; reload: () => Promise<vo
   const close = () => setDialog(undefined);
   return (
     <>
-      <Table<CardDetail>
-        rowKey="id"
-        size="small"
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        dataSource={order.cardDetails}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="None yet: the order is not paid" /> }}
-        expandable={{
-          rowExpandable: (card) => card.attempts.length > 0,
-          expandedRowRender: (card) => <Attempts card={card} />,
-        }}
-        columns={[
-          {
-            title: 'eSIM',
-            render: (_, card) => (
-              <>
-                <div>{card.label}</div>
-                <Typography.Text type="secondary">{card.plan}</Typography.Text>
-              </>
-            ),
-          },
-          {
-            title: 'Status',
-            render: (_, card) => (
-              <Space size={4} wrap>
-                <CardTags status={card.status} refund={card.refund} />
-                {card.terminatedAt && <Tag>Ended at the provider</Tag>}
-                {card.terminateError && !card.terminatedAt && (
-                  <Tooltip title={card.terminateError}>
-                    <Tag color="error">Still in use</Tag>
-                  </Tooltip>
-                )}
-              </Space>
-            ),
-          },
-          { title: 'Usage', render: (_, card) => (card.usage ? <UsageTag usage={card.usage} /> : '–') },
-          {
-            title: 'ICCID and provider order',
-            render: (_, card) =>
-              card.iccid ? (
-                <Flex vertical gap={4} align="start">
-                  <Copyable text={card.iccid} />
-                  <Copyable text={card.providerOrderNo} />
-                </Flex>
-              ) : (
-                '–'
-              ),
-          },
-          {
-            title: '',
-            fixed: 'right',
-            render: (_, card) => (
-              <Space size={4}>
-                {card.canResend && (
-                  <ActionButton size="small" onAct={() => act(() => post(`cards/${card.id}/resend`), 'Sent again')}>
-                    Send again
-                  </ActionButton>
-                )}
-                {card.canRetry && (
-                  <>
-                    <Button size="small" onClick={() => setDialog({ kind: 'product', cardId: card.id })}>Another product…</Button>
-                    <ActionButton size="small" type="primary" onAct={() => act(() => post(`cards/${card.id}/retry`), 'It will be bought in a moment')}>
-                      Buy again
+      {!order.cardDetails.length ? (
+        <span className="muted">{order.state === 'unpaid' ? 'No eSIMs until payment' : 'No eSIMs yet'}</span>
+      ) : (
+        <div className="panel">
+          {order.cardDetails.map((card) => (
+            <article className="line stack" key={card.id}>
+              <div className="spread">
+                <div>
+                  <h3>{card.plan}</h3>
+                  <div className="inline">
+                    {card.label}
+                    <CardTags status={card.status} refund={card.refund} />
+                    {card.usage && <UsageTag usage={card.usage} />}
+                    {card.terminatedAt && <Tag>Ended at the provider</Tag>}
+                    {card.terminateError && !card.terminatedAt && (
+                      <Tooltip title={card.terminateError}>
+                        <Tag color="error">Still in use</Tag>
+                      </Tooltip>
+                    )}
+                  </div>
+                </div>
+                <div className="actions">
+                  {card.canResend && (
+                    <ActionButton size="small" onAct={() => act(() => post(`cards/${card.id}/resend`), 'Sent again')}>
+                      Send again
                     </ActionButton>
-                  </>
-                )}
-                {card.canRefund && <Button size="small" onClick={() => setDialog({ kind: 'refund', cardId: card.id })}>Refund…</Button>}
-              </Space>
-            ),
-          },
-        ]}
-      />
+                  )}
+                  {card.canRetry && (
+                    <>
+                      <Button size="small" onClick={() => setDialog({ kind: 'product', cardId: card.id })}>
+                        Another product…
+                      </Button>
+                      <ActionButton
+                        size="small"
+                        type="primary"
+                        onAct={() => act(() => post(`cards/${card.id}/retry`), 'It will be bought in a moment')}
+                      >
+                        Buy again
+                      </ActionButton>
+                    </>
+                  )}
+                  {card.canRefund && (
+                    <Button size="small" onClick={() => setDialog({ kind: 'refund', cardId: card.id })}>
+                      Refund…
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {(card.iccid || card.providerOrderNo) && (
+                <dl className="detail-grid">
+                  <div>
+                    <dt>ICCID</dt>
+                    <dd>
+                      <Copyable text={card.iccid} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Provider order</dt>
+                    <dd>
+                      <Copyable text={card.providerOrderNo} />
+                    </dd>
+                  </div>
+                  {card.deliveredAt && (
+                    <div>
+                      <dt>Delivered (MYT)</dt>
+                      <dd>{time(card.deliveredAt)}</dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+              {!!card.attempts.length && (
+                <details>
+                  <summary>Purchase history</summary>
+                  <Attempts card={card} />
+                </details>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
       {dialog?.kind === 'product' && (
         <ProductDialog title="Buy another product instead" path={`cards/${dialog.cardId}/retry`} onClose={close} reload={reload} />
       )}
@@ -284,7 +352,8 @@ function Attempts({ card }: { card: CardDetail }) {
     <Flex vertical gap={4}>
       {card.attempts.map((attempt) => (
         <div key={attempt.id}>
-          Purchase {attempt.attemptNo} ({attempt.productCode}): {attempt.waitingForAdmin ? 'We do not know whether it was bought' : attemptStatus[attempt.status]}
+          Purchase {attempt.attemptNo} ({attempt.productCode}):{' '}
+          {attempt.waitingForAdmin ? 'We do not know whether it was bought' : attemptStatus[attempt.status]}
           {attempt.failure && attempt.status === 'FAILED' ? `: ${attempt.failure}` : ''}
         </div>
       ))}
@@ -340,15 +409,15 @@ function ProfitTable({ profit, labels }: { profit: OrderProfit; labels: Map<stri
     })),
   ];
   return (
-    <Table<ProfitRow>
+    <DataTable<ProfitRow>
       rowKey="key"
       size="small"
       pagination={false}
-      scroll={{ x: 'max-content' }}
+
       dataSource={rows}
       columns={[
         {
-          title: 'What',
+          title: 'Entry',
           render: (_, row) => (
             <>
               <div>{row.label}</div>
@@ -356,7 +425,7 @@ function ProfitTable({ profit, labels }: { profit: OrderProfit; labels: Map<stri
             </>
           ),
         },
-        { title: 'From', render: (_, row) => (row.source === 'Estimate' ? <Tag>estimate</Tag> : row.source) },
+        { title: 'Source', render: (_, row) => (row.source === 'Estimate' ? <Tag>estimate</Tag> : row.source) },
         { title: 'Amount', align: 'right', render: (_, row) => row.amount },
         { title: 'Rate', align: 'right', render: (_, row) => row.rate },
         {
@@ -364,20 +433,18 @@ function ProfitTable({ profit, labels }: { profit: OrderProfit; labels: Map<stri
           align: 'right',
           render: (_, row) => {
             if (row.amountMyr === null) return <Typography.Text type="secondary">not known yet</Typography.Text>;
-            return row.counted ? ringgit(row.amountMyr) : <Tooltip title="Counts once all of the platform's money has come"><Typography.Text type="secondary" delete>{ringgit(row.amountMyr)}</Typography.Text></Tooltip>;
+            return row.counted ? (
+              ringgit(row.amountMyr)
+            ) : (
+              <Tooltip title="Counts once all of the platform's money has come">
+                <Typography.Text type="secondary" delete>
+                  {ringgit(row.amountMyr)}
+                </Typography.Text>
+              </Tooltip>
+            );
           },
         },
       ]}
-      summary={() => (
-        <Table.Summary.Row>
-          <Table.Summary.Cell index={0} colSpan={4}>
-            <Typography.Text strong>Profit</Typography.Text>
-          </Table.Summary.Cell>
-          <Table.Summary.Cell index={4} align="right">
-            <Profit amount={profit.profitMyr} estimated={profit.estimated} />
-          </Table.Summary.Cell>
-        </Table.Summary.Row>
-      )}
     />
   );
 }

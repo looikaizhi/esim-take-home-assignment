@@ -205,6 +205,8 @@ export interface TodoEntry {
   title: string;
   detail: string;
   order: OrderRef | null;
+  /** The affected shop for tasks without an order, if specific to a shop. */
+  shopCode?: string;
   since: string | null;
   action: TodoAction;
 }

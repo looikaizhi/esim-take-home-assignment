@@ -2,6 +2,7 @@ import { Form, Input, Modal, Select } from 'antd';
 import { useState } from 'react';
 import type { ProductOption, ProviderRefundDetail } from '../../src/admin/api.js';
 import { post, useLoad } from './client.js';
+import { ringgit } from './format.js';
 import { go } from './route.js';
 import { useAct } from './act.js';
 import { pathOf } from './provider-refunds.js';
@@ -24,7 +25,15 @@ export function ProductDialog({ title, path, onClose, reload }: DialogProps & { 
     setBusy(false);
   };
   return (
-    <Modal open title={title} okText="Buy this" okButtonProps={{ disabled: !productCode }} confirmLoading={busy} onOk={() => void buy()} onCancel={onClose}>
+    <Modal
+      open
+      title={title}
+      okText="Buy selected plan"
+      okButtonProps={{ disabled: !productCode }}
+      confirmLoading={busy}
+      onOk={() => void buy()}
+      onCancel={onClose}
+    >
       <Select
         style={{ width: '100%' }}
         placeholder="Search for a plan, such as China 1GB"
@@ -57,10 +66,10 @@ export function OpenRefundDialog({ orderId, cardId, onClose, reload }: DialogPro
     go('refunds', refundId);
   };
   return (
-    <Modal open title="Refund this eSIM" okText="Open the refund" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
-      <p>The eSIM is put on hold at once. You decide the refund on the next page.</p>
+    <Modal open title="Open a refund" okText="Open refund" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
+      <p>This puts the eSIM on hold immediately. Review the amount before approving the refund.</p>
       <Form form={form} layout="vertical" onFinish={(values) => void open(values)}>
-        <Form.Item name="reason" label="Reason">
+        <Form.Item name="reason" label="Reason (optional)">
           <Input placeholder="For example: we cannot supply it" maxLength={500} />
         </Form.Item>
       </Form>
@@ -82,7 +91,7 @@ export function ProviderRefundDialog({ refund, onClose, reload }: DialogProps & 
     setBusy(false);
   };
   return (
-    <Modal open title="What did the provider give back?" okText="Record" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
+    <Modal open title="Record provider refund" okText="Save amount" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
       <p>
         {refund.plan} cost USD {refund.costUsd}. If nothing came back, enter 0.
       </p>
@@ -96,7 +105,15 @@ export function ProviderRefundDialog({ refund, onClose, reload }: DialogProps & 
 }
 
 /** Sets the price of one of these options. */
-export function PriceDialog({ options, onClose, reload }: DialogProps & { options: { variationId: string; sku: string; priceMyr: string }[] }) {
+export function PriceDialog({
+  options,
+  context,
+  onClose,
+  reload,
+}: DialogProps & {
+  options: { variationId: string; sku: string; priceMyr: string }[];
+  context?: { costMyr: string; defaultMyr: string; publishedMyr: string | null };
+}) {
   const [form] = Form.useForm<{ variationId: string; priceMyr: string }>();
   const [busy, setBusy] = useState(false);
   const act = useAct(reload);
@@ -108,7 +125,23 @@ export function PriceDialog({ options, onClose, reload }: DialogProps & { option
   };
   const priceOf = (variationId: string) => options.find((option) => option.variationId === variationId)?.priceMyr;
   return (
-    <Modal open title="Set a price" okText="Set and publish" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
+    <Modal open title="Set price" okText="Set and publish" confirmLoading={busy} onOk={form.submit} onCancel={onClose}>
+      {context && (
+        <dl className="detail-grid price-context">
+          <div>
+            <dt>Cost</dt>
+            <dd>{ringgit(context.costMyr)}</dd>
+          </div>
+          <div>
+            <dt>Default</dt>
+            <dd>{ringgit(context.defaultMyr)}</dd>
+          </div>
+          <div>
+            <dt>Buyers see</dt>
+            <dd>{context.publishedMyr ? ringgit(context.publishedMyr) : '–'}</dd>
+          </div>
+        </dl>
+      )}
       <Form
         form={form}
         layout="vertical"
@@ -124,7 +157,18 @@ export function PriceDialog({ options, onClose, reload }: DialogProps & { option
             options={options.map((option) => ({ value: option.variationId, label: `${option.sku}, RM ${option.priceMyr}` }))}
           />
         </Form.Item>
-        <Form.Item name="priceMyr" label="Price" rules={[{ required: true, message: 'Enter the price' }, amountRule]}>
+        <Form.Item
+          name="priceMyr"
+          label="New price"
+          rules={[
+            { required: true, message: 'Enter the price' },
+            amountRule,
+            {
+              validator: (_, value) =>
+                value && Number(value) === 0 ? Promise.reject(new Error('Price must be greater than zero')) : Promise.resolve(),
+            },
+          ]}
+        >
           <Input prefix="RM" inputMode="decimal" />
         </Form.Item>
       </Form>

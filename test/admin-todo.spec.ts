@@ -303,7 +303,7 @@ describe('the to-do list', () => {
       'A price changes by more than 20%',
       'WEB-CN-DATA-5GB-03D: RM 27.84 → RM 36.00 (+29.31%)',
     ]);
-    const { action } = entries.find((e) => e.detail.startsWith('WEB'))! as { action: { approve: { variationId: string; priceMyr: string } } };
+    const { action } = entries.find((e) => e.shopCode === 'WEB')! as { action: { approve: { variationId: string; priceMyr: string } } };
     await app.admin.post('price-changes/approve', { prices: [action.approve] }).expect(204);
     expect((await app.todo()).filter((e) => e.detail.startsWith('WEB'))).toEqual([]);
   });
@@ -390,7 +390,7 @@ describe('the to-do list', () => {
     await app.polls();
 
     const entry = await only(app, 'poll-shop');
-    expect(entry).toMatchObject({ urgency: 'other', title: 'A shop cannot be asked for its orders', detail: 'Lazada MY shop' });
+    expect(entry).toMatchObject({ urgency: 'other', shopCode: 'LZ1', title: 'A shop cannot be asked for its orders', detail: 'Lazada MY shop' });
     expect((await app.admin.post(`shops/${entry.action.shopId}/poll`).expect(502)).body.message).toBe('Lazada MY shop still cannot be reached');
     silent.mockRestore();
     await app.admin.post(`shops/${entry.action.shopId}/poll`).expect(204);

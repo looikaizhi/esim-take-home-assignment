@@ -1,4 +1,5 @@
-import { App, Badge, Button, ConfigProvider, Flex, Layout, Menu, Result, Space, Typography } from 'antd';
+import { Button, Result, Spin } from 'antd';
+import { ChartColumn, Inbox, LogOut, Package, RotateCcw, ShoppingBag } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { TodoEntry } from '../../src/admin/api.js';
 import { get, post, useLoad, whenLoggedOut } from './client.js';
@@ -9,14 +10,14 @@ import { RefundsPage } from './refunds-page.js';
 import { ReportPage } from './report-page.js';
 import { go, useRoute } from './route.js';
 import { TodoPage } from './todo-page.js';
+import { Brand, Count, Theme } from './ui.js';
+import './admin.css';
 
 export function Root() {
   return (
-    <ConfigProvider theme={{ token: { colorPrimary: '#0f766e', colorLink: '#0f766e', borderRadius: 6 } }}>
-      <App>
-        <Session />
-      </App>
-    </ConfigProvider>
+    <Theme>
+      <Session />
+    </Theme>
   );
 }
 
@@ -29,17 +30,27 @@ function Session() {
       () => setLoggedIn(false),
     );
   }, []);
-  if (loggedIn === undefined) return null;
+  if (loggedIn === undefined) return <Spin fullscreen />;
   if (!loggedIn) return <LoginPage onLoggedIn={() => setLoggedIn(true)} />;
   return <Pages onLogOut={() => void post('session/end').finally(() => setLoggedIn(false))} />;
 }
 
+const navigation = [
+  ['todo', 'To-do', Inbox],
+  ['orders', 'Orders', ShoppingBag],
+  ['refunds', 'Refunds', RotateCcw],
+  ['listings', 'Listings', Package],
+  ['report', 'Report', ChartColumn],
+] as const;
+
 function Pages({ onLogOut }: { onLogOut: () => void }) {
   const [page, id] = useRoute();
   const todo = useLoad<TodoEntry[]>('todo', 30);
-  // What is left to do changes with what is done on the other pages.
   useEffect(() => void todo.reload(), [page, id, todo.reload]);
-
+  useEffect(() => {
+    document.title = (navigation.find(([key]) => key === page)?.[1] ?? 'Page not found') + ' · eSIM admin';
+    window.scrollTo(0, 0);
+  }, [page]);
   const pages: Record<string, React.ReactNode> = {
     todo: <TodoPage todo={todo} />,
     orders: <OrdersPage id={id} />,
@@ -48,33 +59,32 @@ function Pages({ onLogOut }: { onLogOut: () => void }) {
     report: <ReportPage />,
   };
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Header style={{ background: '#fff', borderBottom: '1px solid #e5e7eb', paddingInline: 24 }}>
-        <Flex align="center" gap={24}>
-          <Typography.Text strong style={{ fontSize: 16, whiteSpace: 'nowrap' }}>
-            eSIM admin
-          </Typography.Text>
-          <Menu
-            mode="horizontal"
-            style={{ flex: 1, minWidth: 0, borderBottom: 'none' }}
-            selectedKeys={[page]}
-            onClick={({ key }) => go(key)}
-            items={[
-              { key: 'todo', label: <Space size={6}>To-do<Badge count={todo.data?.length ?? 0} size="small" /></Space> },
-              { key: 'orders', label: 'Orders' },
-              { key: 'refunds', label: 'Refunds' },
-              { key: 'listings', label: 'Listings' },
-              { key: 'report', label: 'Report' },
-            ]}
-          />
-          <Button type="text" onClick={onLogOut}>
-            Log out
-          </Button>
-        </Flex>
-      </Layout.Header>
-      <Layout.Content style={{ padding: 24, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
-        {pages[page] ?? <Result status="404" title="There is no such page" extra={<Button onClick={() => go('todo')}>To-do</Button>} />}
-      </Layout.Content>
-    </Layout>
+    <>
+      <header className="site-header">
+        <div className="bar">
+          <Brand />
+          <nav aria-label="Main">
+            {navigation.map(([key, label, Icon]) => (
+              <a key={key} href={`#/${key}`} aria-current={page === key ? 'page' : undefined}>
+                <Icon size={17} />
+                {label}
+                {key === 'todo' && !!todo.data?.length && <Count>{todo.data.length}</Count>}
+              </a>
+            ))}
+          </nav>
+          <button className="logout" onClick={onLogOut} aria-label="Log out">
+            <LogOut size={17} />
+            <span>Log out</span>
+          </button>
+        </div>
+      </header>
+      <main className="page">
+        {Object.hasOwn(pages, page) ? (
+          pages[page]
+        ) : (
+          <Result status="404" title="Page not found" extra={<Button onClick={() => go('todo')}>Back to To-do</Button>} />
+        )}
+      </main>
+    </>
   );
 }
