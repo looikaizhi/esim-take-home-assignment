@@ -19,7 +19,8 @@ const BATCH = 20;
 
 /**
  * Once a day, reads the platform's money for every paid Shopee and Lazada order that is not
- * settled, or was refunded in the last 30 days: a platform corrects its figures after a refund.
+ * settled, or whose refund was approved, or its total changed, in the last 30 days: a platform
+ * corrects its figures after a refund.
  */
 @Injectable()
 export class SettlementJob implements BackgroundJob, OnModuleInit {
@@ -83,9 +84,10 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
     if (settlement) await this.save(orderId, settlement);
   }
 
-  /** Refunds whose effect a platform may not have reported yet. */
+  /** Refunds whose effect a platform may not have reported yet: approved, or their total changed, lately. */
   private lately() {
-    return { status: 'APPROVED', decidedAt: { gt: new Date(this.clock.now().getTime() - CORRECTED_WITHIN) } } as const;
+    const since = new Date(this.clock.now().getTime() - CORRECTED_WITHIN);
+    return { status: 'APPROVED', OR: [{ decidedAt: { gt: since } }, { totalChangedAt: { gt: since } }] } satisfies Prisma.RefundCaseWhereInput;
   }
 
   /**
@@ -119,7 +121,7 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
       const unchanged = !settledAt && before !== '' && before === (await saved());
       const settles = complete && !(await this.refundNotCountedYet(tx, orderId, entries, unchanged));
       if (complete && !settles && settledAt) {
-        await flagForReview(tx, orderId, 'After a refund, the platform now reports more money than the buyer kept: the profit is estimated until 30 days after the refund');
+        await flagForReview(tx, orderId, 'After a refund, the platform now reports more money than the buyer kept: the profit is estimated for 30 days after the refund or its last change');
       }
       await tx.order.update({
         where: { id: orderId },
@@ -129,7 +131,7 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
   }
 
   /**
-   * After a refund approved lately, figures unchanged since the last reading, or that come to more
+   * After a refund approved, or its total changed, lately, figures unchanged since the last reading, or that come to more
    * than the buyer kept, may be from before the platform counted it. The order is not settled on
    * them, and one settled already is estimated again.
    */

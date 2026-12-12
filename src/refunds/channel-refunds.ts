@@ -102,15 +102,19 @@ export class ChannelRefunds {
     const now = this.clock.now();
     const where = { orderId: order.id, externalRefundId: refund.externalRefundId };
     const saved = (await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } })) ?? (await this.renameReplaced(tx, order.id, refund));
-    const said = { status: refund.status, reason: refund.reason, buyerRefundMyr: refund.totalMyr };
-    const sameTotal = saved?.buyerRefundMyr?.toFixed(2) === refund.totalMyr?.toFixed(2);
-    if (refund.status === 'APPROVED' && (saved?.status !== 'APPROVED' || !sameTotal)) await reopenSettlement(tx, order.id);
+    // A platform that leaves the total out has not changed it.
+    const total = refund.totalMyr ?? saved?.buyerRefundMyr ?? null;
+    const said = { status: refund.status, reason: refund.reason, buyerRefundMyr: total };
+    const approvedTotalChanged = saved?.status === 'APPROVED' && refund.status === 'APPROVED' && saved.buyerRefundMyr?.toFixed(2) !== total?.toFixed(2);
     if (order.cancelledAt) {
-      if (saved?.status === 'APPROVED' && refund.status === 'APPROVED' && refund.totalMyr) {
-        await tx.refundCase.update({ where: { id: saved.id }, data: { buyerRefundMyr: refund.totalMyr } });
+      // Cancelling refunded every card and reopened the money once: only a total that changes counts.
+      if (approvedTotalChanged) {
+        await tx.refundCase.update({ where: { id: saved.id }, data: { buyerRefundMyr: total, totalChangedAt: now } });
+        await reopenSettlement(tx, order.id);
       }
       return;
     }
+    if (refund.status === 'APPROVED' && (saved?.status !== 'APPROVED' || approvedTotalChanged)) await reopenSettlement(tx, order.id);
     if (!saved) {
       const decidedAt = refund.status === 'REQUESTED' ? null : now;
       const { id } = await tx.refundCase.create({ data: { ...where, ...said, requestedAt: refund.requestedAt, decidedAt } });
@@ -123,7 +127,8 @@ export class ChannelRefunds {
     }
     if (!comesAfter(saved.status, refund.status)) return;
     const decidedAt = saved.status === refund.status ? saved.decidedAt : now;
-    const followed = await tx.refundCase.updateMany({ where: { id: saved.id, status: saved.status }, data: { ...said, decidedAt } });
+    const totalChangedAt = approvedTotalChanged ? now : saved.totalChangedAt;
+    const followed = await tx.refundCase.updateMany({ where: { id: saved.id, status: saved.status }, data: { ...said, decidedAt, totalChangedAt } });
     if (followed.count === 0) return;
     if (refund.status === 'REJECTED') await releaseCards(tx, { refundCaseId: saved.id }, now);
     else await this.hold(tx, order, saved.id, refund, saved.status === 'APPROVED');

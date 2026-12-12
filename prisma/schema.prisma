@@ -259,6 +259,7 @@ model RefundCase {
   buyerRefundMyr   Decimal?     @db.Decimal(12, 2) // total, as the channel reports it
   requestedAt      DateTime
   decidedAt        DateTime?
+  totalChangedAt   DateTime? // when the total of an approved refund last changed: the platform's money may follow later
   items            RefundItem[]
 
   @@unique([orderId, externalRefundId])

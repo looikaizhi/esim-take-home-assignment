@@ -592,7 +592,11 @@ describe('an order the platform cancels', () => {
     expect(await saved()).toEqual([['R1', 'APPROVED', [1, 'certain', '10.00']], ['R2', 'REQUESTED', [3, 'guess', '14.88']]]);
 
     await reports(app, cancelled, [refund({ status: 'APPROVED', totalMyr: new Decimal('10.00') }), refund({ externalRefundId: 'R2' })]);
+    await db.order.updateMany({ data: { settledAt: app.clock.now() } }); // as if the platform had settled the cancelled order
+    await reports(app, cancelled, [refund({ status: 'APPROVED', totalMyr: new Decimal('10.00') }), refund({ externalRefundId: 'R2' })]);
+    expect((await orderRow()).settledAt).not.toBeNull(); // read again, the same: nothing to correct
     await reports(app, cancelled, [refund({ status: 'APPROVED', totalMyr: new Decimal('12.00') }), refund({ externalRefundId: 'R2', status: 'REJECTED' }), refund({ externalRefundId: 'R3', status: 'APPROVED' })]);
+    expect((await orderRow()).settledAt).toBeNull(); // a total changed: its money is read again
     await bringEsims(app);
     await app.deliveries();
 

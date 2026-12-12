@@ -259,6 +259,36 @@ describe('a Lazada order', () => {
   });
 });
 
+describe('a cancelled Lazada order', () => {
+  it('stays settled when it is read again, with the fee Lazada kept', async () => {
+    const app = await connected();
+    await ordered(app, '400100200300', [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await app.purchases();
+    await changes(app, '400100200300', () => lazada.updateItems(LZ1, '400100200300', now(app), 'canceled'));
+    for (const key of provider.sales.keys()) await app.notify(provider.issuedWebhook(key));
+    lazada.putTransaction(LZ1, '400100200300', { transaction_number: 'MY1A2B3C-1', amount: '-0.30', fee_name: 'Payment Fee', transaction_type: 'Payment Fee', paid_status: 'Paid', transaction_date: malaysianDay(app.clock.now()) });
+    await app.settlements();
+    const settledAt = (await orderOf('400100200300')).settledAt;
+    const profit = async () => {
+      const p = (await app.profits.of((await orderOf('400100200300')).id))!;
+      return [p.profitMyr, p.estimated ? 'estimated' : 'settled'];
+    };
+    expect(await profit()).toEqual(['-10.22', 'settled']); // -0.30 - 2.48 x 4.00
+
+    // Read again by polling and by a push, as Lazada lists it again: nothing has changed.
+    app.clock.advance(MINUTE);
+    await app.polls();
+    await changes(app, '400100200300', () => {});
+    app.clock.advance(DAY);
+    await app.settlements();
+
+    expect((await orderOf('400100200300')).settledAt).toEqual(settledAt);
+    expect(await profit()).toEqual(['-10.22', 'settled']);
+    expect(provider.calls).toHaveLength(1);
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`).sort()).toEqual(['Payment Fee -0.30', 'eSIM cost -9.92']);
+  });
+});
+
 describe('Lazada refunds and money', () => {
   const ORDER = '400100200300';
   /** A reverse order of one line, RV1 with RL1 unless said, for the order's first order item unless said. */

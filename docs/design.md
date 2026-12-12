@@ -253,7 +253,7 @@ A Buyer Refund cannot exceed what was paid for that card. The admin approves wit
 
 **Cards still in use.** A job calls `order/terminate` for stopped cards that are INUSE, including those already in use when the refund was approved. Some card types refuse (`6001`), and an unused card cannot be terminated at all. A buyer who saved the QR code could still use it, so stopped cards are checked daily, and the request to the provider asks them to void the card.
 
-**Platform cancellation** is a refund case with the id `CANCEL`, for the cards that have no refund yet. It also approves any request still open on that order. An order that was never paid is not a refund.
+**Platform cancellation** is a refund case with the id `CANCEL`, for the cards that have no refund yet. It also approves any request still open on that order. An order that was never paid is not a refund. Reading a cancelled order again changes nothing, unless a refund's total does.
 
 ## 10. Profit and report
 
@@ -274,7 +274,7 @@ Shopee and Lazada Buyer Refunds reach profit only through the platform's own num
 
 `(buyer paid − Buyer Refunds) × (1 − fee rate) − cost of bought cards − expected cost of cards still to buy + Provider Refunds`
 
-For 30 days after a refund, the platform's figures may not count it yet, and such figures do not settle the order: the same as the last ones read, or more than the buyer paid less the Buyer Refunds. An order already settled after the refund is estimated again when its figures come to more than the buyer kept; figures the same as before do not undo it. A first reading from before a refund no larger than the platform's fee passes this check; the profit is then off by at most that refund, and is corrected if the figures change within the 30 days. A platform-funded voucher can make correct figures come to more than the buyer kept; such an order settles once the 30 days are over.
+For 30 days after a refund is approved, or after its total changes, the platform's figures may not count it yet, and such figures do not settle the order: the same as the last ones read, or more than the buyer paid less the Buyer Refunds. An order already settled after the refund is estimated again when its figures come to more than the buyer kept; figures the same as before do not undo it. A first reading from before a refund no larger than the platform's fee passes this check; the profit is then off by at most that refund, and is corrected if the figures change within the 30 days. A platform-funded voucher can make correct figures come to more than the buyer kept; such an order settles once the 30 days are over.
 
 For a website order the income rows are real from the start, so only the expected cost is estimated. Estimates are calculated on demand and never stored.
 

@@ -557,6 +557,33 @@ describe('a refund after settlement', () => {
     expect(await shown(app)).toEqual(['-40.00', 'estimated']);
   });
 
+  it.each([3, 31])('doubts figures for 30 days after an approved refund grows, %i days after it was approved', async (days) => {
+    const app = await start();
+    await delivered(app, 'SHOPEE', 1);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '10.00')]);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '45.00']]);
+    await app.settlements();
+    expect(await shown(app)).toEqual(['5.00', 'settled']); // 45 - 40
+
+    app.clock.advance(days * DAY);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+    const grewAt = app.clock.now();
+    app.clock.advance(MINUTE);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]); // the same again: the 30 days stay
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, null)]); // its total left out: still 60.00
+    const refund = await db.refundCase.findFirstOrThrow();
+    expect([refund.buyerRefundMyr?.toFixed(2), refund.totalChangedAt]).toEqual(['60.00', grewAt]);
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']); // (60 - 60) less fees - 40
+    await app.settlements(); // the platform has not counted it yet: still 45.00
+    expect(await shown(app)).toEqual(['-40.00', 'estimated']);
+
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '0.00']]);
+    await nextDay(app);
+    expect(await shown(app)).toEqual(['-40.00', 'settled']);
+    expect(provider.calls).toHaveLength(1);
+    expect(sorted((await profit(app))!.entries.map(row))).toEqual(sorted([cost, channel('Escrow', '0.00')]));
+  });
+
   it('is not settled again while the platform says that money is still to come', async () => {
     const app = await start();
     await settled(app);
