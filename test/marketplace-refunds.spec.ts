@@ -6,7 +6,7 @@ import { Decimal } from '../src/shared/money.js';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
-import { cardsOf, MINUTE, oneCard as websiteOrder } from './support/flow.js';
+import { cardsOf, MINUTE, oneCard as websiteOrder, startFlow } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
 import { paid, startMarketplace, unpaid } from './support/marketplace.js';
 import { signal } from './support/signal.js';
@@ -358,6 +358,74 @@ describe('which card a refund is for', () => {
     expect(chat.shipped).toEqual([{ shopCode: 'SP1', externalOrderId: ID }]);
     expect(provider.sales.size).toBe(3);
     expect(await ledger()).toEqual([cost, cost, cost]);
+  });
+
+  it.each(['refund first', 'second worker first'])('two delivery workers with one send outstanding: %s', async (sequence) => {
+    const a = await start();
+    const b = await startFlow(provider, a.fakes);
+    await reports(a, shopee);
+    await a.purchases();
+    const [target, ...siblings] = await cards();
+    await a.notify(provider.issuedWebhook(keyOf(target!))); // only card 1 is eligible on either scan
+
+    const chat = a.marketplace('SHOPEE');
+    const send = chat.sendEsim.bind(chat);
+    const started = [signal(), signal()];
+    const answer = signal();
+    const t0 = a.clock.now().getTime();
+    const minute = () => (a.clock.now().getTime() - t0) / MINUTE;
+    const calls: { card: string; minute: number }[] = [];
+    const firstCard = 'Card 1 of 3';
+    vi.spyOn(chat, 'sendEsim').mockImplementation(async (shop, id, card) => {
+      calls.push({ card: card.label, minute: minute() });
+      if (card.label === firstCard) {
+        started[calls.length - 1]?.release();
+        await answer.reached;
+      }
+      await send(shop, id, card);
+    });
+
+    const workerA = a.deliveries();
+    let workerB: Promise<void> | undefined;
+    let approvedAt: number;
+    try {
+      await Promise.race([started[0]!.reached, workerA]);
+      expect(calls).toEqual([{ card: firstCard, minute: 0 }]);
+      expect((await cards())[0]).toMatchObject({ status: 'ISSUED', deliveryStartedAt: a.clock.now() });
+      a.clock.advance(MINUTE);
+      if (sequence === 'second worker first') {
+        workerB = b.deliveries();
+        await Promise.race([started[1]!.reached, workerB]);
+      }
+      a.clock.advance(MINUTE);
+      await reports(a, shopee, [refund({ status: 'APPROVED' })]);
+      await a.channelRefunds.confirm(await caseId(), [target!.id]);
+      expect((await cards())[0]!.status).toBe('REFUNDED');
+      approvedAt = minute();
+      a.clock.advance(MINUTE);
+      if (!workerB) {
+        workerB = b.deliveries();
+        await Promise.race([started[1]!.reached, workerB]);
+      }
+    } finally {
+      answer.release();
+      await Promise.all([workerA, workerB]);
+    }
+    for (const sibling of siblings) await a.notify(provider.issuedWebhook(keyOf(sibling)));
+    await b.deliveries();
+
+    const targetCalls = calls.filter((c) => c.card === firstCard);
+    expect(targetCalls.filter((c) => c.minute >= approvedAt)).toEqual([]);
+    const siblingCalls = calls.filter((c) => c.card !== firstCard).sort((left, right) => left.card.localeCompare(right.card));
+    expect(siblingCalls).toEqual([{ card: 'Card 2 of 3', minute: 3 }, { card: 'Card 3 of 3', minute: 3 }]);
+    expect(chat.messages).toHaveLength(calls.length);
+    expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED', 'DELIVERED']);
+    expect((await cards())[0]!.deliveredAt).toBeNull();
+    expect(chat.shipped).toEqual([{ shopCode: 'SP1', externalOrderId: ID }]);
+    expect((await orderRow()).shippedAt).toEqual(a.clock.now());
+    expect(provider.sales.size).toBe(3);
+    expect(await ledger()).toEqual([cost, cost, cost]);
+    expect(targetCalls, 'one send while the original worker is still alive').toEqual([{ card: firstCard, minute: 0 }]);
   });
 
   it('not bought, and confirmed: it is cancelled, the other two work, and the order ships', async () => {

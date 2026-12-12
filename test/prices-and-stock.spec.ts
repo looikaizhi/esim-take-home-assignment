@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductSync } from '../src/catalog/product-sync.js';
 import { PricePublishJob } from '../src/pricing/price-publish-job.js';
+import { PricePublisher } from '../src/pricing/price-publisher.js';
+import type { ListingDetail } from '../src/admin/api.js';
+import { logIn } from './support/admin.js';
 import { PriceRefused, PricingAdmin } from '../src/pricing/pricing-admin.js';
 import { PricingIssues, type PricingIssue } from '../src/pricing/pricing-issues.js';
 import { Decimal } from '../src/shared/money.js';
@@ -352,11 +355,62 @@ describe('prices pushed at the same time', () => {
   const onPlatform = (shopee: InMemoryMarketplace) =>
     pushes(shopee, 'SP1').flatMap((p) => p.prices.filter(([sku]) => sku === SKU).map(([, price]) => price)).at(-1);
 
-  /** Waits until this admin's price is saved, then gives its call time to finish, which it must not: it waits its turn. */
-  async function waiting(call: Promise<unknown>, priceMyr: string | null) {
-    await vi.waitFor(async () => expect((await variation(SKU)).priceOverrideMyr?.toFixed(2) ?? null).toBe(priceMyr));
-    const later = new Promise((resolve) => setTimeout(() => resolve('waiting'), 100));
-    expect(await Promise.race([call.then(() => 'finished', () => 'finished'), later])).toBe('waiting');
+  it.each([
+    ['a second price', '18.00', '18.00'],
+    ['withdrawal to the default', null, '14.88'],
+  ])('two price publishers: %s while the first success is outstanding', async (_, second, target) => {
+    const a = await start();
+    const b = await startFlow(provider, a.fakes);
+    await a.publish();
+    const { id, listingId } = await variation(SKU);
+    const admin = await logIn(a.app);
+    const snapshot = async () => {
+      const { body } = await admin.get(`listings/${listingId}`).expect(200);
+      const option = (body as ListingDetail).options.find((o) => o.variationId === id)!;
+      const [local] = await published(SKU);
+      return { target: option.targetMyr, override: option.overrideMyr, local, platform: onPlatform(a.shopee) };
+    };
+    const held = holdFirstPush(a.shopee);
+    const first = a.pricing.setOverride(id, '16.00');
+    const expected = { target, override: second, local: target, platform: target };
+    try {
+      await Promise.race([held.reached, first]);
+      expect(await snapshot()).toEqual({ target: '16.00', override: '16.00', local: '14.88', platform: '16.00' });
+      await b.app.get(PricingAdmin).setOverride(id, second);
+      expect.soft(await snapshot(), 'B completed, A still outstanding').toEqual(expected);
+      if (second) expect(held.log).toEqual(['sent 16.00', 'sent 18.00', 'answered 18.00']);
+    } finally {
+      held.release();
+      await first;
+    }
+    const afterBoth = await snapshot();
+    const beforeSync = [...held.log];
+    await a.publish();
+    expect(await snapshot(), 'after one background sync').toEqual(expected);
+    const neededSync = afterBoth.local !== target || afterBoth.platform !== target;
+    expect(held.log.slice(beforeSync.length)).toEqual(neededSync ? [`sent ${target}`, `answered ${target}`] : []);
+    expect(afterBoth, `before sync: ${beforeSync.join(', ')}`).toEqual(expected);
+  });
+
+  /** Observe the real queue entry after the admin commits the target. */
+  async function queueOverride(app: Awaited<ReturnType<typeof start>>, id: string, priceMyr: string | null) {
+    const publisher = app.app.get(PricePublisher);
+    const publish = publisher.publishPrices.bind(publisher);
+    const queued = signal();
+    const observation = vi.spyOn(publisher, 'publishPrices').mockImplementationOnce((...args) => {
+      const turn = publish(...args);
+      queued.release();
+      return turn;
+    });
+    const call = app.pricing.setOverride(id, priceMyr);
+    try {
+      await Promise.race([queued.reached, call]);
+      expect(observation).toHaveBeenCalledOnce();
+      expect((await variation(SKU)).priceOverrideMyr?.toFixed(2) ?? null).toBe(priceMyr);
+    } finally {
+      observation.mockRestore();
+    }
+    return { call };
   }
 
   it.each([
@@ -370,8 +424,7 @@ describe('prices pushed at the same time', () => {
 
     const first = app.pricing.setOverride(id, '16.00');
     await held.reached;
-    const later = app.pricing.setOverride(id, second);
-    await waiting(later, second);
+    const { call: later } = await queueOverride(app, id, second);
     expect(held.log).toEqual(['sent 16.00']); // the later push waits for the earlier answer
     held.release();
     await Promise.all([first, later]);
@@ -390,8 +443,7 @@ describe('prices pushed at the same time', () => {
 
     const job = app.publish();
     await held.reached;
-    const admin = app.pricing.setOverride(id, '16.00');
-    await waiting(admin, '16.00');
+    const { call: admin } = await queueOverride(app, id, '16.00');
     expect(held.log).toEqual(['sent 14.88']);
     held.release();
     await Promise.all([job, admin]);
@@ -417,10 +469,8 @@ describe('prices pushed at the same time', () => {
 
     const first = app.pricing.setOverride(id, '17.00');
     await held.reached;
-    const toDefault = app.pricing.setOverride(id, null);
-    await waiting(toDefault, null);
-    const other = app.pricing.setOverride(id, '18.00'); // saved before going back to the default has its turn
-    await waiting(other, '18.00');
+    const { call: toDefault } = await queueOverride(app, id, null);
+    const { call: other } = await queueOverride(app, id, '18.00');
     held.release();
     await first;
     await expect(toDefault).rejects.toThrow(PriceRefused);

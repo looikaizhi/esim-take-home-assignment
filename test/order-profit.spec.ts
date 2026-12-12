@@ -7,7 +7,9 @@ import { Decimal } from '../src/shared/money.js';
 import { china, seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
-import { cardsOf, MINUTE, oneCard } from './support/flow.js';
+import { cardsOf, MINUTE, oneCard, startFlow } from './support/flow.js';
+import { logIn } from './support/admin.js';
+import { signal } from './support/signal.js';
 import { assertInvariants } from './support/invariants.js';
 import { paid, startMarketplace, unpaid } from './support/marketplace.js';
 
@@ -316,6 +318,65 @@ describe('while a card is still to be bought', () => {
 });
 
 describe('a refund after settlement', () => {
+  it('keeps the corrected escrow when an older settlement response arrives last', async () => {
+    const a = await start();
+    const b = await startFlow(provider, a.fakes);
+    await delivered(a, 'SHOPEE', 1);
+    const { id } = await db.order.findFirstOrThrow();
+    const attempt = await db.providerOrder.findFirstOrThrow();
+    const snapshot = async () => {
+      const entries = await db.financeEntry.findMany({ where: { orderId: id }, orderBy: { ref: 'asc' } });
+      const { settledAt } = await db.order.findUniqueOrThrow({ where: { id } });
+      const admin = await logIn(b.app);
+      const { body } = await admin.get(`orders/${id}`).expect(200);
+      return {
+        rows: entries.map((e) => [e.ref, e.currency, e.amount.toFixed(2), e.amountMyr.toFixed(2)]),
+        profit: body.profitMyr, estimated: body.estimated, settledAt,
+      };
+    };
+    const chat = a.marketplace('SHOPEE');
+    const fetch = chat.fetchSettlement.bind(chat);
+    const amounts: string[] = [];
+    const captured = signal();
+    const releaseOld = signal();
+    vi.spyOn(chat, 'fetchSettlement').mockImplementation(async (shop, orderId) => {
+      const value = await fetch(shop, orderId);
+      amounts.push(value!.entries[0]!.amountMyr.toFixed(2));
+      if (amounts.length === 1) {
+        captured.release();
+        await releaseOld.reached;
+      }
+      return value;
+    });
+    await settles(a, 'SHOPEE', [['escrow', 'Escrow', '54.00']]);
+    const old = a.settlements();
+    // RM 60 less RM 6 fees, then a full refund. The provider still charged USD 10 x 4.
+    const corrected = {
+      rows: [[`esim-cost:${attempt.id}`, 'USD', '-10.00', '-40.00'], [`settlement:${id}:escrow`, 'MYR', '0.00', '0.00']],
+      profit: '-40.00', estimated: false, settledAt: new Date(a.clock.now().getTime() + MINUTE),
+    };
+    try {
+      await Promise.race([captured.reached, old]);
+      expect(amounts).toEqual(['54.00']);
+      a.clock.advance(MINUTE);
+      await reports(a, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+      expect((await cards())[0]!.status).toBe('REFUNDED');
+      await settles(a, 'SHOPEE', [['escrow', 'Escrow', '0.00']]);
+      await b.settlements();
+      expect(await snapshot()).toEqual(corrected); // B's write is visible outside its transaction
+      a.clock.advance(MINUTE);
+    } finally {
+      releaseOld.release();
+      await old;
+    }
+    const afterOld = await snapshot();
+    a.clock.advance(DAY);
+    await b.settlements(); // replay the exact snapshot still held by Shopee
+    expect(amounts).toEqual(['54.00', '0.00', '0.00']);
+    expect(await snapshot()).toEqual(corrected);
+    expect(afterOld, 'after the older response, before replay').toEqual(corrected);
+  });
+
   async function settled(app: App) {
     await delivered(app, 'SHOPEE', 1);
     await settles(app, 'SHOPEE', [['escrow', 'Escrow', '54.00']]);

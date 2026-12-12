@@ -56,12 +56,13 @@ export class TestClock extends Clock {
 export async function startApp({
   databaseUrl = process.env.DATABASE_URL,
   provider = new FakeProvider() as ProviderGateway,
+  clock = new TestClock(),
+  marketplaces = new InMemoryMarketplaces(),
   /** Shopee through its real client, at this address; otherwise it runs in memory. */
   shopeeAt = null as string | null,
   /** Lazada through its real client, at this address; otherwise it runs in memory. */
   lazadaAt = null as string | null,
 } = {}) {
-  const clock = new TestClock();
   const config = testConfig(databaseUrl);
   let testing = Test.createTestingModule({
     imports: [
@@ -76,11 +77,11 @@ export async function startApp({
     .useValue(clock)
     .overrideProvider(ProviderGateway)
     .useValue(provider);
-  if (!shopeeAt && !lazadaAt) testing = testing.overrideProvider(Marketplaces).useClass(InMemoryMarketplaces);
+  if (!shopeeAt && !lazadaAt) testing = testing.overrideProvider(Marketplaces).useValue(marketplaces);
   if (shopeeAt && !lazadaAt) testing = testing.overrideProvider(LazadaMarketplace).useValue(new InMemoryMarketplace());
   if (lazadaAt && !shopeeAt) testing = testing.overrideProvider(ShopeeMarketplace).useValue(new InMemoryMarketplace());
   const module = await testing.compile();
   const app: INestApplication<App> = module.createNestApplication({ rawBody: true });
   await app.init();
-  return { app, clock, provider };
+  return { app, clock, provider, fakes: { clock, marketplaces } };
 }

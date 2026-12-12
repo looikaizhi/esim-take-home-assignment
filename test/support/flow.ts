@@ -41,8 +41,8 @@ export const twoCards = { ...order, orderId: 'W1003', totalPaidMyr: '29.76', ite
 export const runningApps = new Set<INestApplication<App>>();
 
 /** The application, with a hand on each of its doors and jobs. */
-export async function startFlow(provider: ProviderGateway, { shopeeAt = null as string | null, lazadaAt = null as string | null } = {}) {
-  const started = await startApp({ provider, shopeeAt, lazadaAt });
+export async function startFlow(provider: ProviderGateway, options: Omit<NonNullable<Parameters<typeof startApp>[0]>, 'databaseUrl' | 'provider'> = {}) {
+  const started = await startApp({ ...options, provider });
   runningApps.add(started.app);
   onTestFinished(async () => {
     runningApps.delete(started.app);
