@@ -47,7 +47,7 @@ export const groupingRules: Record<Channel, ChannelRules> = {
       // Hong Kong & Macau sells every day from 11 to 30: 60 options in one listing.
       { type: DAILY, dataGb: [1, 3], days: [11, 20], destinations: HK_MO },
       { type: DAILY, dataGb: [1, 3], days: [21, 30], destinations: HK_MO },
-      // Unlimited, or 100GB a day: next to 1GB it would break 7x. China up to 10 days would reach 8.55x.
+      // Unlimited, or 100GB a day: next to 1GB it would break 7x. China up to 10 days would reach 8.56x.
       { type: DAILY, dataGb: [UNLIMITED, UNLIMITED], days: [1, 7] },
       { type: DAILY, dataGb: [UNLIMITED, UNLIMITED], days: [8, 30] },
       { type: DAILY, dataGb: [100, 100], days: [1, 7] },

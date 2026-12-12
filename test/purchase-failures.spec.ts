@@ -310,6 +310,33 @@ describe('buying once', () => {
     expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(2);
   });
 
+  it('looks up a try whose answer was lost when an older eSIM arrives meanwhile, and records both costs', async () => {
+    const app = await startFlow(provider);
+    await app.placeOrder(oneCard).expect(200);
+    provider.script.push(async (input) => {
+      provider.sell(input);
+      return { kind: 'rejected', code: '5044' };
+    });
+    await app.purchases();
+    const firstKey = provider.calls[0]!.idempotencyKey;
+    provider.script.push(async (input) => {
+      provider.sell(input);
+      await app.notify(provider.issuedWebhook(firstKey)); // the older eSIM, during this call
+      return { kind: 'unknown', reason: 'timed out' };
+    });
+    app.clock.advance(5 * MINUTE);
+    await app.purchases();
+
+    // Its card has an eSIM now: it is asked about, not sent again, and needs no admin.
+    app.clock.advance(2 * MINUTE);
+    await app.purchases();
+
+    expect(provider.calls).toHaveLength(2);
+    const after = await card();
+    expect(after.attempts.map((a) => a.status)).toEqual(['ISSUED', 'EXTRA']);
+    expect(await db.financeEntry.count({ where: { source: 'PROVIDER_COST' } })).toBe(2);
+  });
+
   it('ignores a failure notice that comes after the eSIM', async () => {
     const app = await startFlow(provider);
     await app.placeOrder(oneCard).expect(200);

@@ -24,13 +24,13 @@ enum ProductType {
 }
 
 enum UnitStatus {
-  QUEUED     // waiting to be bought
+  QUEUED // waiting to be bought
   PURCHASING // the provider has been called, no final answer yet
-  ISSUED     // bought, not delivered
+  ISSUED // bought, not delivered
   DELIVERED
-  FAILED     // could not be bought, an admin must decide
-  CANCELLED  // refunded before it was bought: no cost
-  REFUNDED   // refunded after it was bought
+  FAILED // could not be bought, an admin must decide
+  CANCELLED // refunded before it was bought: no cost
+  REFUNDED // refunded after it was bought
 }
 
 enum AttemptStatus {
@@ -39,7 +39,7 @@ enum AttemptStatus {
   ISSUED
   FAILED
   CANCELLED
-  EXTRA     // bought, but its card already had another eSIM or no longer needs one
+  EXTRA // bought, but its card already had another eSIM or no longer needs one
 }
 
 enum RefundStatus {
@@ -223,24 +223,25 @@ model EsimUnit {
 }
 
 model ProviderOrder {
-  id              String        @id @default(cuid())
-  esimUnitId      String
-  esimUnit        EsimUnit      @relation(fields: [esimUnitId], references: [id])
-  activeUnitId    String?       @unique // = esimUnitId while this attempt counts; null once it does not
-  attemptNo       Int
-  idempotencyKey  String        @unique @default(uuid())
-  channelOrderNo  String        @unique
-  providerOrderNo String?       @unique
-  productCode     String
-  netPriceUsd     Decimal       @db.Decimal(12, 2)
-  fxRate          Decimal       @db.Decimal(12, 6)
-  status          AttemptStatus @default(PENDING)
-  outcomeUnknown  Boolean       @default(false) // a call with this key once ended without an answer
-  failureCode     String?
-  tries           Int           @default(0)
-  nextRunAt       DateTime? // null = nothing to do, or waiting for an admin
+  id                String        @id @default(cuid())
+  esimUnitId        String
+  esimUnit          EsimUnit      @relation(fields: [esimUnitId], references: [id])
+  activeUnitId      String?       @unique // = esimUnitId while this attempt counts; null once it does not
+  attemptNo         Int
+  idempotencyKey    String        @unique @default(uuid())
+  channelOrderNo    String        @unique
+  providerOrderNo   String?       @unique
+  iccid             String? // the eSIM it bought, also when that eSIM is on no card
+  productCode       String
+  netPriceUsd       Decimal       @db.Decimal(12, 2)
+  fxRate            Decimal       @db.Decimal(12, 6)
+  status            AttemptStatus @default(PENDING)
+  outcomeUnknown    Boolean       @default(false) // a call with this key once ended without an answer
+  failureCode       String?
+  tries             Int           @default(0)
+  nextRunAt         DateTime? // null = nothing to do, or waiting for an admin
   refundRequestedAt DateTime? // an EXTRA one: the provider was asked for its money back
-  createdAt       DateTime      @default(now())
+  createdAt         DateTime      @default(now())
 
   @@unique([esimUnitId, attemptNo])
   @@index([status, nextRunAt])

@@ -40,7 +40,7 @@ export async function recordIssuedEsim(
   // A failed or cancelled attempt can still turn out to have bought one.
   const issuedNow = await tx.providerOrder.updateMany({
     where: { id: attempt.id, status: { in: ['PENDING', 'SUBMITTED', 'FAILED', 'CANCELLED'] } },
-    data: { status: 'ISSUED', providerOrderNo, nextRunAt: null },
+    data: { status: 'ISSUED', providerOrderNo, iccid: esim.iccid, nextRunAt: null },
   });
   if (issuedNow.count === 0) return; // this eSIM again: decided the first time
 

@@ -28,7 +28,7 @@ export class TodoController {
     return this.todo.list();
   }
 
-  /** Reads the provider's product list again now, instead of in an hour. */
+  /** Reads the provider's product list again now, instead of at its next daily read. */
   @Post('products/sync')
   @HttpCode(204)
   async syncProducts(): Promise<void> {

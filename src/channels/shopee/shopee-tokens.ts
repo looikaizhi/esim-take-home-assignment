@@ -5,7 +5,7 @@ import { Clock } from '../../shared/clock.js';
 import { Config } from '../../shared/config.js';
 import { Database } from '../../shared/database.js';
 import { ShopRefused, ShopTokens, type GrantedTokens } from '../shop-tokens.js';
-import { ShopeeApi, ShopeeRefused } from './shopee-api.js';
+import { ShopeeApi, ShopeeRefused, TOKEN_REFUSED } from './shopee-api.js';
 
 /** Shopee's refresh token lasts 30 days, and can be used once. */
 const REFRESH_TOKEN_LASTS_MS = 30 * 24 * 60 * 60_000;
@@ -75,13 +75,10 @@ export class ShopeeTokens {
     return this.store.isConnected(shop);
   }
 
-  accessToken(shop: Shop): Promise<string> {
-    return this.store.accessToken(shop, this.renew(shop));
-  }
-
-  /** A new access token; with the one Shopee has just refused, only one other than that. */
-  refresh(shop: Shop, refused?: string): Promise<string> {
-    return this.store.refresh(shop, this.renew(shop), refused);
+  /** Makes a call for the shop with its access token, refreshed and made again if Shopee refuses it. */
+  call<T>(shop: Shop, call: (accessToken: string) => Promise<T>): Promise<T> {
+    const refusedToken = (error: unknown) => error instanceof ShopeeRefused && TOKEN_REFUSED.includes(error.code);
+    return this.store.call(shop, this.renew(shop), refusedToken, call);
   }
 
   /** Shopee has told us that the seller took the authorization back. */

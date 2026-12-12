@@ -52,7 +52,7 @@ export async function providerRefundDetails(tx: Prisma.TransactionClient, show: 
         id: attempt.id,
         ...about(attempt.esimUnit),
         providerOrderNo: attempt.providerOrderNo,
-        iccid: null, // it is on no card
+        iccid: attempt.iccid,
         costUsd: attempt.netPriceUsd.toFixed(2),
         state: credit ? ('recorded' as const) : attempt.refundRequestedAt ? ('waiting' as const) : ('not requested' as const),
         amountUsd: credit?.amount.toFixed(2) ?? null,

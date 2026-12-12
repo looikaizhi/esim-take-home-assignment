@@ -9,7 +9,8 @@ import { ShopeeTokens } from './shopee-tokens.js';
 const push = z.object({
   shop_id: z.number().optional(),
   code: z.number(),
-  data: z.record(z.string(), z.unknown()).optional(),
+  // An order's push names the order ordersn; order_sn, as the API calls it, is taken too.
+  data: z.object({ ordersn: z.string().min(1).optional(), order_sn: z.string().min(1).optional() }).optional(),
 });
 
 /** Push codes we act on. Any other is answered, and ignored. */
@@ -55,7 +56,7 @@ export class ShopeePushController {
 
     if (code === AUTHORIZATION_CANCELED) return this.tokens.revoked(shop);
     const orderSn = data?.ordersn ?? data?.order_sn;
-    if ((code === ORDER_STATUS || code === ORDER_TRACKING_NO) && typeof orderSn === 'string') {
+    if ((code === ORDER_STATUS || code === ORDER_TRACKING_NO) && orderSn !== undefined) {
       // If this fails, Shopee gets no 2xx, and sends it again.
       await this.orders.recordPush(shop, orderSn, raw);
     }

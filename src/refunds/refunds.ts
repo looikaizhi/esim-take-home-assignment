@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { z } from 'zod';
 import type { Prisma, RefundCase, RefundItem } from '../generated/prisma/client.js';
 import { lockOrder } from '../orders/lock-order.js';
 import type { Usage } from '../provider/usage.js';
@@ -8,15 +9,11 @@ import { noRefund } from './card-refund.js';
 import { CardUsage } from './card-usage.js';
 import { paidPerCard } from './paid-per-card.js';
 import { amountOrRefuse, RefundRefused } from './refund-refused.js';
+import type { refundRequest } from './refund-request.js';
 import { releaseCards } from './release-cards.js';
 import { stopCard } from './stop-card.js';
 
-export interface RefundRequest {
-  /** Sent again, it is the same request. */
-  requestId: string;
-  cards: string[];
-  reason?: string | null;
-}
+export type RefundRequest = z.infer<typeof refundRequest>;
 
 export type RefundWithItems = RefundCase & { items: RefundItem[] };
 

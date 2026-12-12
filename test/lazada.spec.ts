@@ -186,6 +186,9 @@ describe('a Lazada order', () => {
     const answer = await fetch(lazada.options.callbackUrl, { method: 'POST', headers: { 'content-type': 'application/json', authorization: signature }, body });
 
     expect([answer.status, await answer.text()]).toEqual([200, '']);
+    // Sent again, as Lazada does when it is not sure we had it: stored once.
+    const again = await fetch(lazada.options.callbackUrl, { method: 'POST', headers: { 'content-type': 'application/json', authorization: signature }, body });
+    expect(again.status).toBe(200);
     expect([await db.inboundEvent.count(), lazada.stats.calls.filter((c) => c.path.startsWith('/order'))]).toEqual([1, []]);
     await app.marketplaceEvents();
     await bringEsims(app);

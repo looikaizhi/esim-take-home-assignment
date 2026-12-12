@@ -8,8 +8,9 @@ import { Clock } from '../../shared/clock.js';
 import { Database } from '../../shared/database.js';
 import { Decimal, parseMoney } from '../../shared/money.js';
 import type { DeliverableCard, MarketplaceAdapter, VariationPrice } from '../marketplace.js';
-import { ShopNeedsAuthorization } from '../shop-tokens.js';
-import { LazadaApi, LazadaRefused, LazadaUnreachable, TOKEN_REFUSED, type Params } from './lazada-api.js';
+import { forgetPlatformIds } from '../platform-ids.js';
+import { UnwrittenDelivery } from '../unwritten-delivery.js';
+import { LazadaApi, LazadaRefused, LazadaUnreachable, type Params } from './lazada-api.js';
 import { LazadaTokens } from './lazada-tokens.js';
 
 const DAY = 24 * 60 * 60_000;
@@ -143,7 +144,7 @@ type ReverseOrder = z.infer<typeof reversePage>['result']['items'][number];
  */
 @Injectable()
 export class LazadaMarketplace implements MarketplaceAdapter {
-  private readonly logger = new Logger(LazadaMarketplace.name);
+  private readonly delivery = new UnwrittenDelivery(new Logger(LazadaMarketplace.name));
 
   constructor(
     private readonly database: Database,
@@ -267,14 +268,13 @@ export class LazadaMarketplace implements MarketplaceAdapter {
     };
   }
 
-  /** Not written: Lazada's chat needs approval of its own. Logs ids only, never the eSIM. */
   async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {
-    this.logger.log(`Would send ${card.label} of order ${externalOrderId} in the chat of shop ${shop.code}`);
+    this.delivery.sendEsim(shop, externalOrderId, card);
   }
 
-  /** Not written: how an eSIM order is delivered on Lazada is to be agreed with Lazada. */
+  /** On Lazada, also where an eSIM order would be marked delivered (DeliverDigital). */
   async markShipped(shop: Shop, externalOrderId: string): Promise<void> {
-    this.logger.log(`Would mark order ${externalOrderId} of shop ${shop.code} shipped`);
+    this.delivery.markShipped(shop, externalOrderId);
   }
 
   async pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void> {
@@ -301,10 +301,7 @@ export class LazadaMarketplace implements MarketplaceAdapter {
       await this.call(shop, 'POST', '/product/price_quantity/update', { payload: `<Request><Product><Skus>${xml.join('')}</Skus></Product></Request>` });
     } catch (error) {
       if (error instanceof LazadaRefused) {
-        await this.database.$transaction([
-          this.database.listing.update({ where: { id: listing.id }, data: { externalItemId: null } }),
-          this.database.listingVariation.updateMany({ where: { listingId: listing.id }, data: { externalSkuId: null } }),
-        ]);
+        await forgetPlatformIds(this.database, listing);
       }
       throw error;
     }
@@ -366,16 +363,8 @@ export class LazadaMarketplace implements MarketplaceAdapter {
     throw new LazadaUnreachable(`Lazada listed more than ${MAX_PAGES} pages of reverse orders`);
   }
 
-  /** A call for the shop; a token Lazada refuses is refreshed, and the call made once more. */
-  private async call(shop: Shop, method: 'GET' | 'POST', path: string, params: Params): Promise<unknown> {
-    if (!shop.externalShopId) throw new ShopNeedsAuthorization(shop);
-    const accessToken = await this.tokens.accessToken(shop);
-    try {
-      return await this.api.call(method, path, accessToken, params);
-    } catch (error) {
-      if (!(error instanceof LazadaRefused) || !TOKEN_REFUSED.includes(error.code)) throw error;
-      return this.api.call(method, path, await this.tokens.refresh(shop, accessToken), params);
-    }
+  private call(shop: Shop, method: 'GET' | 'POST', path: string, params: Params): Promise<unknown> {
+    return this.tokens.call(shop, (accessToken) => this.api.call(method, path, accessToken, params));
   }
 }
 

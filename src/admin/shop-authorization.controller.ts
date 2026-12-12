@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { LazadaTokens } from '../channels/lazada/lazada-tokens.js';
 import { PlatformRefused } from '../channels/platform-refused.js';
 import { ShopRefused } from '../channels/shop-tokens.js';
@@ -45,8 +45,9 @@ export class ShopAuthorizationController {
   @HttpCode(200)
   @UseGuards(AdminGuard)
   async authorize(@Param('id') id: string): Promise<{ url: string }> {
-    const shop = await this.database.shop.findUniqueOrThrow({ where: { id } });
-    if (shop.channel === 'WEBSITE') throw new Error(`Shop ${shop.code} is not on a marketplace`);
+    const shop = await this.database.shop.findUnique({ where: { id } });
+    if (!shop) throw new NotFoundException(`There is no shop ${id}`);
+    if (shop.channel === 'WEBSITE') throw new BadRequestException(`Shop ${shop.code} is not on a marketplace`);
     const state = this.sessions.seal(`${shop.id}.${this.clock.now().getTime() + STATE_LASTS_MS}`);
     const back = this.config.publicUrl + BACK[shop.channel];
     return { url: shop.channel === 'SHOPEE' ? this.shopee.authorizationUrl(back, state) : this.lazada.authorizationUrl(back, state) };

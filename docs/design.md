@@ -301,7 +301,7 @@ interface ProviderGateway {
     | { kind: 'rejected'; code: string }
     | { kind: 'unknown'; reason: string }
   >;
-  findOrder(channelOrderNo: string): Promise<ProviderOrderInfo | null>;
+  findOrder(channelOrderNo: string): Promise<FoundOrder | null>;
   terminate(providerOrderNo: string, iccid: string): Promise<'done' | 'unsupported' | 'not-allowed'>;
 }
 
@@ -312,9 +312,9 @@ interface MarketplaceAdapter { // Shopee and Lazada
   fetchRefunds(shop: Shop, externalOrderId: string): Promise<ChannelRefund[]>;
   fetchSettlement(shop: Shop, externalOrderId: string): Promise<ChannelSettlement | null>;
   pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void>;
-  pushStock(shop: Shop, listing: Listing, variation: ListingVariation, inStock: boolean): Promise<void>;
-  sendEsim(shop: Shop, order: Order, card: DeliverableCard): Promise<void>; // stub
-  markShipped(shop: Shop, order: Order): Promise<void>; // stub
+  pushStock(shop: Shop, listing: Listing, variation: { sku: string; externalSkuId: string | null }, inStock: boolean): Promise<void>;
+  sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void>; // stub
+  markShipped(shop: Shop, externalOrderId: string): Promise<void>; // stub
 }
 ```
 

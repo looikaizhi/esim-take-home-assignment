@@ -66,7 +66,7 @@ export class DeliveryJob implements BackgroundJob, OnModuleInit {
       const now = this.clock.now();
       if (shop.channel === 'WEBSITE') {
         // The website delivers by showing the card on the buyer's order page: nothing to send.
-        await tx.esimUnit.update({ where: { id: cardId }, data: { status: 'DELIVERED', deliveryStartedAt: now, deliveredAt: now } });
+        await tx.esimUnit.updateMany({ where: { id: cardId, status: 'ISSUED' }, data: { status: 'DELIVERED', deliveryStartedAt: now, deliveredAt: now } });
         return null;
       }
       if (!unit.deliveryStartedAt) await tx.esimUnit.update({ where: { id: cardId }, data: { deliveryStartedAt: now } });

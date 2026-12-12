@@ -19,7 +19,10 @@ export interface MarketplaceAdapter {
   /** Sends the buyer a card through the platform chat. */
   sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void>;
   markShipped(shop: Shop, externalOrderId: string): Promise<void>;
-  /** Every price of one listing in one call, so that a half-done change cannot break a limit. */
+  /**
+   * Every price of one listing at once, so that a half-done change cannot break a limit: in one
+   * call on Shopee, and in calls of 50 on Lazada, which has no price-range limit to break.
+   */
   pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void>;
   pushStock(shop: Shop, listing: Listing, variation: { sku: string; externalSkuId: string | null }, inStock: boolean): Promise<void>;
 }

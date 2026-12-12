@@ -6,7 +6,7 @@ import { Decimal } from '../src/shared/money.js';
 import { logIn } from './support/admin.js';
 import { china, seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
-import { FakeProvider } from './support/fake-provider.js';
+import { FakeProvider, signed } from './support/fake-provider.js';
 import { cardsOf, order as threeCards, twoCards } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
 import { paid, startMarketplace, unpaid } from './support/marketplace.js';
@@ -418,7 +418,14 @@ describe('the refunds page', () => {
     await app.notify(provider.issuedWebhook(key)); // it succeeded after all
 
     const [row] = await providerRefunds(app);
-    expect(row).toMatchObject({ kind: 'extra', id: card!.attempts[0]!.id, iccid: null, costUsd: '2.48', state: 'not requested' });
+    const { iccid } = provider.sales.get(key)!;
+    expect(row).toMatchObject({ kind: 'extra', id: card!.attempts[0]!.id, iccid, costUsd: '2.48', state: 'not requested' });
+
+    // Installed after all, in a notice that names no order: known by its ICCID, and nothing to do.
+    const { sign: _, ...notice } = JSON.parse(provider.profileWebhook(key, 'Installed', '2026-01-15T05:00:00Z'));
+    delete notice.data.data[0].iccidOrderList;
+    await app.notify(signed(notice));
+    expect(await db.inboundEvent.findMany({ where: { processedAt: null } })).toEqual([]);
     await app.admin.post(`extra-esims/${row!.id}/requested`).expect(204);
     expect((await providerRefunds(app)).map((r) => r.state)).toEqual(['waiting']);
     await app.admin.post(`extra-esims/${row!.id}/amount`, { usd: '1.00' }).expect(204);

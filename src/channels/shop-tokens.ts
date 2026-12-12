@@ -66,6 +66,21 @@ export class ShopTokens {
     return credential?.status === 'ACTIVE' && shop.externalShopId !== null;
   }
 
+  /**
+   * Makes a call for the shop with its access token. A token the platform refuses (`isRefusedToken`)
+   * is refreshed, and the call made once more.
+   */
+  async call<T>(shop: Shop, renew: Renew, isRefusedToken: (error: unknown) => boolean, call: (accessToken: string) => Promise<T>): Promise<T> {
+    if (!shop.externalShopId) throw new ShopNeedsAuthorization(shop);
+    const accessToken = await this.accessToken(shop, renew);
+    try {
+      return await call(accessToken);
+    } catch (error) {
+      if (!isRefusedToken(error)) throw error;
+      return call(await this.refresh(shop, renew, accessToken));
+    }
+  }
+
   /** An access token that lasts a while yet. */
   async accessToken(shop: Shop, renew: Renew): Promise<string> {
     const credential = await this.database.shopCredential.findUnique({ where: { shopId: shop.id } });
@@ -91,7 +106,7 @@ export class ShopTokens {
         const lasts = credential.accessExpiresAt.getTime() - this.clock.now().getTime() > REFRESH_BEFORE;
         if (lasts && current !== refused) return { token: current };
         if (credential.refreshExpiresAt <= this.clock.now()) {
-          await tx.shopCredential.update({ where: { shopId: shop.id }, data: { status: 'NEEDS_REAUTH' } });
+          await tx.shopCredential.updateMany({ where: { shopId: shop.id, status: 'ACTIVE' }, data: { status: 'NEEDS_REAUTH' } });
           return 'needs authorization';
         }
         let granted;
@@ -100,7 +115,7 @@ export class ShopTokens {
         } catch (error) {
           if (!(error instanceof PlatformRefused)) throw error;
           this.logger.error(`Refreshing the token of shop ${shop.code} was refused (${error.code})`);
-          await tx.shopCredential.update({ where: { shopId: shop.id }, data: { status: 'NEEDS_REAUTH' } });
+          await tx.shopCredential.updateMany({ where: { shopId: shop.id, status: 'ACTIVE' }, data: { status: 'NEEDS_REAUTH' } });
           return 'needs authorization';
         }
         await tx.shopCredential.update({ where: { shopId: shop.id }, data: this.sealed(granted) });
@@ -114,7 +129,7 @@ export class ShopTokens {
 
   /** The platform has told us that the seller took the authorization back. */
   async revoked(shop: Shop): Promise<void> {
-    await this.database.shopCredential.updateMany({ where: { shopId: shop.id }, data: { status: 'NEEDS_REAUTH' } });
+    await this.database.shopCredential.updateMany({ where: { shopId: shop.id, status: 'ACTIVE' }, data: { status: 'NEEDS_REAUTH' } });
   }
 
   private sealed({ accessToken, refreshToken, accessExpiresAt, refreshExpiresAt, authExpiresAt }: GrantedTokens) {

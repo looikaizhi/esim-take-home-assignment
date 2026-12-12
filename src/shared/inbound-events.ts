@@ -6,17 +6,19 @@ import { errorLine } from './error-line.js';
 
 const MINUTE = 60_000;
 const GIVE_UP_AFTER = 20;
+const LATER_MS = 10 * MINUTE;
 
 /**
  * Acts on the stored events from these sources that are due. One that fails is tried again later,
- * a minute more each time, and given up after 20 tries with its error kept for an admin.
+ * a minute more each time, and given up after 20 tries with its error kept for an admin. One whose
+ * handler answers 'later' cannot be acted on yet: it waits 10 minutes, without counting a try.
  */
 export async function processDueEvents(
   database: Database,
   clock: Clock,
   logger: Logger,
   sources: EventSource[],
-  handle: (event: InboundEvent) => Promise<void>,
+  handle: (event: InboundEvent) => Promise<void | 'later'>,
 ): Promise<void> {
   const due = await database.inboundEvent.findMany({
     where: { source: { in: sources }, nextRunAt: { lte: clock.now() } },
@@ -26,7 +28,13 @@ export async function processDueEvents(
   });
   for (const event of due) {
     try {
-      await handle(event);
+      if ((await handle(event)) === 'later') {
+        await database.inboundEvent.update({
+          where: { id: event.id },
+          data: { nextRunAt: new Date(clock.now().getTime() + LATER_MS) },
+        });
+        continue;
+      }
       await database.inboundEvent.update({
         where: { id: event.id },
         data: { processedAt: clock.now(), nextRunAt: null, error: null, tries: { increment: 1 } },

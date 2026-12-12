@@ -78,6 +78,8 @@ describe('connecting a Shopee shop', () => {
     const code = shopee.authorize(SP1);
     const forged = await (await import('supertest')).default(app.app.getHttpServer()).get(`/admin/shopee/authorized?code=${code}&shop_id=${SP1}&state=${(await app.shop('SP1')).id}.9999999999999.x`);
     expect([forged.status, forged.text]).toEqual([400, expect.stringContaining('not ours')]);
+    await app.admin.post('shops/no-such-shop/authorize').expect(404);
+    await app.admin.post(`shops/${(await app.shop('WEB')).id}/authorize`).expect(400);
 
     await app.authorize('SP1', SP1);
     const twice = await app.authorize('SP2', SP1);
@@ -182,11 +184,12 @@ describe('a Shopee order', () => {
       body: JSON.stringify({ shop_id: SP1, code: 3, data: { ordersn: '260115AAA' } }),
     });
     expect(forged.status).toBe(401);
+    expect((await fetch(shopee.options.callbackUrl, { method: 'POST' })).status).toBe(401);
     expect(await db.inboundEvent.count()).toBe(0);
 
-    const answer = await fetch(shopee.options.callbackUrl, { method: 'POST' }).then(() => null);
-    expect(answer).toBeNull();
-    expect(await shopee.push(SP1, '260115AAA')).toBe(204);
+    // Sent again, as Shopee does when it is not sure we had it: stored once.
+    expect(await shopee.push(SP1, '260115AAA', 2)).toBe(204);
+    expect(await db.inboundEvent.count()).toBe(1);
     await app.marketplaceEvents();
     await bringEsims(app);
 
@@ -260,6 +263,8 @@ describe('a Shopee order', () => {
     expect([order.cancelledAt, order.settledAt]).toEqual([app.clock.now(), app.clock.now()]);
     expect(await statuses()).toEqual(['REFUNDED', 'REFUNDED']);
     // Bought before the cancellation: 2 x 2.48 x 4.00 lost, until the provider gives it back.
+    expect(provider.calls).toHaveLength(2);
+    expect((await db.financeEntry.findMany({ orderBy: { label: 'asc' } })).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['Escrow 0.00', 'eSIM cost -9.92', 'eSIM cost -9.92']);
     expect((await app.profits.of(order.id))!.profitMyr).toBe('-19.84');
   });
 });

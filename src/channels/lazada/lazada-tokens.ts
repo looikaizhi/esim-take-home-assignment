@@ -5,7 +5,7 @@ import { Clock } from '../../shared/clock.js';
 import { Config } from '../../shared/config.js';
 import { Database } from '../../shared/database.js';
 import { ShopRefused, ShopTokens, type GrantedTokens } from '../shop-tokens.js';
-import { LazadaApi, LazadaRefused } from './lazada-api.js';
+import { LazadaApi, LazadaRefused, TOKEN_REFUSED } from './lazada-api.js';
 
 /** Our shops are in Malaysia. */
 const COUNTRY = 'my';
@@ -73,13 +73,10 @@ export class LazadaTokens {
     return this.store.isConnected(shop);
   }
 
-  accessToken(shop: Shop): Promise<string> {
-    return this.store.accessToken(shop, this.renew);
-  }
-
-  /** A new access token; with the one Lazada has just refused, only one other than that. */
-  refresh(shop: Shop, refused?: string): Promise<string> {
-    return this.store.refresh(shop, this.renew, refused);
+  /** Makes a call for the shop with its access token, refreshed and made again if Lazada refuses it. */
+  call<T>(shop: Shop, call: (accessToken: string) => Promise<T>): Promise<T> {
+    const refusedToken = (error: unknown) => error instanceof LazadaRefused && TOKEN_REFUSED.includes(error.code);
+    return this.store.call(shop, this.renew, refusedToken, call);
   }
 
   // A property, as it needs nothing of the shop: Lazada refreshes by the refresh token alone.

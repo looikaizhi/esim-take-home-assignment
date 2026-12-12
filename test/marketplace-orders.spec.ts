@@ -191,6 +191,36 @@ describe('a marketplace order', () => {
     await app.marketplaceEvents();
     expect((await orders()).map((o) => o.externalOrderId)).toEqual(['A', 'B']);
   });
+
+  it('keeps an order a poll could not read while its shop needs authorization, and reads it once authorized', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid({ externalOrderId: 'A' }));
+    const chat = app.marketplace('SHOPEE');
+    const fetch = chat.fetchOrder.bind(chat);
+    let connected = true;
+    vi.spyOn(chat, 'isConnected').mockImplementation(async () => connected);
+    // The seller's authorization ends in the middle of the poll: listed, but not read.
+    vi.spyOn(chat, 'fetchOrder').mockImplementation(async () => {
+      connected = false;
+      throw new Error('Shop SP1 needs to be authorized by its seller');
+    });
+
+    await app.polls();
+    for (let i = 0; i < 30; i++) {
+      app.clock.advance(HOUR);
+      await app.marketplaceEvents();
+    }
+    expect(await orders()).toEqual([]);
+
+    connected = true;
+    vi.mocked(chat.fetchOrder).mockImplementation(fetch);
+    app.clock.advance(HOUR);
+    await app.marketplaceEvents();
+    expect((await orders()).map((o) => o.externalOrderId)).toEqual(['A']);
+    await app.purchases();
+    expect(provider.calls).toHaveLength(2);
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+  });
 });
 
 describe('delivery through the platform chat', () => {

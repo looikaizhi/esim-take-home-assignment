@@ -15,7 +15,7 @@ export async function recordCardStatus(
     const card = await tx.esimUnit.findUnique({ where: { iccid: change.iccid } });
     if (!card) {
       const extra = await tx.providerOrder.findFirst({
-        where: { providerOrderNo: { in: change.providerOrderNos }, status: 'EXTRA' },
+        where: { OR: [{ iccid: change.iccid }, { providerOrderNo: { in: change.providerOrderNos } }], status: 'EXTRA' },
       });
       if (extra) continue; // an extra eSIM belongs to no card
       throw new Error(`No card has ICCID ${change.iccid} yet`);

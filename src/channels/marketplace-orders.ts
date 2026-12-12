@@ -138,8 +138,8 @@ export class MarketplaceEventsJob implements BackgroundJob, OnModuleInit {
     return processDueEvents(this.database, this.clock, this.logger, ['SHOPEE', 'LAZADA'], async (event) => {
       const { shopId, externalOrderId } = event.payload as { shopId: string; externalOrderId: string };
       const shop = await this.database.shop.findUniqueOrThrow({ where: { id: shopId } });
-      // Not now: once its seller authorizes us again, the poll reads everything changed meanwhile.
-      if (!(await this.marketplaces.adapterFor(shop.channel).isConnected(shop))) return;
+      // It waits for its seller to authorize us again: the poll after that does not go back to it.
+      if (!(await this.marketplaces.adapterFor(shop.channel).isConnected(shop))) return 'later';
       await this.orders.sync(shop, externalOrderId);
     });
   }

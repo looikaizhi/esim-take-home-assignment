@@ -82,7 +82,7 @@ export interface FakeShopee {
   putReturn(shopId: number, ret: Omit<ShopeeReturn, 'update_time' | 'text_reason' | 'reason'> & { time: number; reason?: string }): void;
   setEscrow(shopId: number, orderSn: string, amount: number): void;
   /** Sends the order status push for this order, signed as Shopee signs it. Returns our status code. */
-  push(shopId: number, orderSn: string): Promise<number>;
+  push(shopId: number, orderSn: string, times?: number): Promise<number>;
   /** Shopee refuses the access tokens it gave so far. */
   refuseAccessTokens(): void;
   /** Shopee refuses the refresh tokens it gave so far, as when an authorization is taken back. */
@@ -353,15 +353,19 @@ export async function startFakeShopee(options: FakeShopeeOptions): Promise<FakeS
     setEscrow(shopId, orderSn, amount) {
       shopOf(shopId).escrow.set(orderSn, amount);
     },
-    async push(shopId, orderSn) {
+    async push(shopId, orderSn, times = 1) {
       const order = shopOf(shopId).orders.get(orderSn)!;
       const body = JSON.stringify({ shop_id: shopId, code: 3, timestamp: now(), data: { ordersn: orderSn, status: order.order_status, update_time: order.update_time } });
-      const answer = await fetch(options.callbackUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: hmac(`${options.signedUrl ?? options.callbackUrl}|${body}`) },
-        body,
-      });
-      return answer.status;
+      let status = 0;
+      for (let i = 0; i < times; i++) {
+        const answer = await fetch(options.callbackUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: hmac(`${options.signedUrl ?? options.callbackUrl}|${body}`) },
+          body,
+        });
+        status = answer.status;
+      }
+      return status;
     },
     refuseAccessTokens() {
       for (const token of accessTokens.values()) token.refused = true;

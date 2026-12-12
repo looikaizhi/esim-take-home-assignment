@@ -8,8 +8,9 @@ import { Clock } from '../../shared/clock.js';
 import { Database } from '../../shared/database.js';
 import { parseMoney } from '../../shared/money.js';
 import type { DeliverableCard, MarketplaceAdapter, VariationPrice } from '../marketplace.js';
-import { ShopeeApi, ShopeeRefused, ShopeeUnreachable, TOKEN_REFUSED } from './shopee-api.js';
-import { ShopNeedsAuthorization } from '../shop-tokens.js';
+import { forgetPlatformIds } from '../platform-ids.js';
+import { UnwrittenDelivery } from '../unwritten-delivery.js';
+import { ShopeeApi, ShopeeRefused, ShopeeUnreachable } from './shopee-api.js';
 import { ShopeeTokens } from './shopee-tokens.js';
 
 const DAY_S = 24 * 60 * 60;
@@ -92,7 +93,7 @@ const ORDER_FIELDS = 'buyer_user_id,item_list,total_amount,pay_time,recipient_ad
  */
 @Injectable()
 export class ShopeeMarketplace implements MarketplaceAdapter {
-  private readonly logger = new Logger(ShopeeMarketplace.name);
+  private readonly delivery = new UnwrittenDelivery(new Logger(ShopeeMarketplace.name));
 
   constructor(
     private readonly database: Database,
@@ -177,14 +178,12 @@ export class ShopeeMarketplace implements MarketplaceAdapter {
     };
   }
 
-  /** Not written: Shopee's chat needs approval of its own. Logs ids only, never the eSIM. */
   async sendEsim(shop: Shop, externalOrderId: string, card: DeliverableCard): Promise<void> {
-    this.logger.log(`Would send ${card.label} of order ${externalOrderId} in the chat of shop ${shop.code}`);
+    this.delivery.sendEsim(shop, externalOrderId, card);
   }
 
-  /** Not written: how an eSIM order is shipped on Shopee is to be agreed with Shopee. */
   async markShipped(shop: Shop, externalOrderId: string): Promise<void> {
-    this.logger.log(`Would mark order ${externalOrderId} of shop ${shop.code} shipped`);
+    this.delivery.markShipped(shop, externalOrderId);
   }
 
   async pushPrices(shop: Shop, listing: Listing, prices: VariationPrice[]): Promise<void> {
@@ -212,10 +211,7 @@ export class ShopeeMarketplace implements MarketplaceAdapter {
       refusedIn(pushed.parse(await this.call(shop, 'POST', path, body)));
     } catch (error) {
       if (error instanceof ShopeeRefused && /not_found|not found/i.test(`${error.code} ${error.message}`)) {
-        await this.database.$transaction([
-          this.database.listing.update({ where: { id: listing.id }, data: { externalItemId: null } }),
-          this.database.listingVariation.updateMany({ where: { listingId: listing.id }, data: { externalSkuId: null } }),
-        ]);
+        await forgetPlatformIds(this.database, listing);
       }
       throw error;
     }
@@ -279,18 +275,8 @@ export class ShopeeMarketplace implements MarketplaceAdapter {
     throw new ShopeeUnreachable(`Shopee listed more than ${MAX_PAGES} pages of returns`);
   }
 
-  /** A call for the shop; a token Shopee refuses is refreshed, and the call made once more. */
-  private async call(shop: Shop, method: 'GET' | 'POST', path: string, params: Parameters<ShopeeApi['shopCall']>[3]): Promise<unknown> {
-    if (!shop.externalShopId) throw new ShopNeedsAuthorization(shop);
-    const shopId = Number(shop.externalShopId);
-    const accessToken = await this.tokens.accessToken(shop);
-    try {
-      return await this.api.shopCall(method, path, { shopId, accessToken }, params);
-    } catch (error) {
-      if (!(error instanceof ShopeeRefused) || !TOKEN_REFUSED.includes(error.code)) throw error;
-      const fresh = await this.tokens.refresh(shop, accessToken);
-      return this.api.shopCall(method, path, { shopId, accessToken: fresh }, params);
-    }
+  private call(shop: Shop, method: 'GET' | 'POST', path: string, params: Parameters<ShopeeApi['shopCall']>[3]): Promise<unknown> {
+    return this.tokens.call(shop, (accessToken) => this.api.shopCall(method, path, { shopId: Number(shop.externalShopId), accessToken }, params));
   }
 }
 
