@@ -247,7 +247,7 @@ The message says which card it is ("Card 1 of 3", counted across the same SKU in
 | Installed, never connected, or status unknown | Unclear | Admin types the amount |
 | Connected (ACTIVATED, INUSE, USED) | Used | Admin types the amount |
 
-A Buyer Refund cannot exceed what was paid for that card. The admin approves with the usage they saw; if a card has been used since, which is checked again under the order lock, the approval is refused and they look again. A notice of use that arrives while the provider is being asked counts over its answer.
+A Buyer Refund cannot exceed what was paid for that card. The admin approves with the usage they saw; if a card has been used since, which is checked again under the order lock, the approval is refused and they look again. A notice of use that arrives while the provider is being asked counts over its answer. Statuses come with the provider's time, and of two with the same time the one that says the card was used more stands: a use is never hidden by a status that did not see it.
 
 **Provider Refund.** The provider has no refund API. The refund page tracks each card as *not requested*, *waiting* or *recorded*, and lists the order numbers and ICCIDs to send to the provider. The amount is in USD and converts at the rate of the original cost. "Not recorded" and "0" are different.
 

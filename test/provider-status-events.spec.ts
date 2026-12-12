@@ -51,6 +51,55 @@ describe('provider status webhooks', () => {
     expect(await db.inboundEvent.count({ where: { processedAt: null } })).toBe(0);
   });
 
+  it('never let a status of the same time that says an eSIM was used less replace one that says more', async () => {
+    const { app, key } = await cardWithEsim();
+    const at = '2026-01-16T10:00:00Z';
+    await app.notify(provider.orderStatusWebhook(key, 'INUSE', at));
+    await app.notify(provider.profileWebhook(key, 'Installed', at));
+
+    await app.notify(provider.orderStatusWebhook(key, 'NOTACTIVE', at));
+    await app.notify(provider.profileWebhook(key, 'Released', at));
+    expect(await statuses()).toEqual(['INUSE', '2026-01-16T10:00:00.000Z', 'Installed', '2026-01-16T10:00:00.000Z']);
+
+    // Along the eSIM's life: in use, used up, ended. A step back at the same time never stands.
+    // The same moment written another way each time, so that no notice repeats an earlier one.
+    const steps = [
+      ['USED', 'USED', '2026-01-16T18:00:00+08:00'],
+      ['INUSE', 'USED', '2026-01-16T10:00:00.0Z'],
+      ['TERMINATION', 'TERMINATION', '2026-01-16T10:00:00.00Z'],
+      ['INUSE', 'TERMINATION', '2026-01-16T10:00:00.000Z'],
+      ['NOTACTIVE', 'TERMINATION', '2026-01-16T11:00:00+01:00'],
+    ];
+    for (const [status, stands, sameTime] of steps) {
+      await app.notify(provider.orderStatusWebhook(key, status!, sameTime!));
+      expect((await statuses())[0], `${status} after the others`).toBe(stands);
+    }
+  });
+
+  it.each([
+    ['of the same time', 0],
+    ['newer', 1000],
+  ])('keep a notice of use %s when an earlier one about more cards is tried again', async (_, offset) => {
+    const app = await startFlow(provider);
+    await app.placeOrder(twoCards).expect(200);
+    await app.purchases();
+    const [first, second] = provider.calls.map((call) => call.idempotencyKey);
+    await app.notify(provider.issuedWebhook(first!));
+    const used = async () => (await cardsOf(db)).map((c) => c.providerOrderStatus);
+    const at = new Date('2026-01-16T10:00:00Z').getTime();
+
+    // About both cards: the second card's eSIM has not come, so it is tried again later.
+    await app.notify(provider.orderStatusWebhook([first!, second!], 'NOTACTIVE', new Date(at).toISOString()));
+    await app.notify(provider.orderStatusWebhook(first!, 'INUSE', new Date(at + offset).toISOString()));
+    await app.notify(provider.issuedWebhook(second!));
+    app.clock.advance(MINUTE);
+    await app.events();
+
+    expect(await used()).toEqual(['INUSE', 'NOTACTIVE']);
+    expect(await db.inboundEvent.count({ where: { processedAt: null } })).toBe(0);
+    expect(provider.calls).toHaveLength(2);
+  });
+
   it('are tried again later when they come before the eSIM itself', async () => {
     const app = await startFlow(provider);
     await app.placeOrder(oneCard).expect(200);

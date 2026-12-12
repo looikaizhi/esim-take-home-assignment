@@ -415,14 +415,17 @@ describe('how much the buyer gets back', () => {
     expect(await ledger()).toEqual([buyerRefund('5.00'), cost]);
   });
 
-  it('never lets a lookup replace a newer notice that came while it ran', async () => {
+  it.each([
+    ['newer', 1000],
+    ['of the moment it was asked', 0],
+  ])('never lets a lookup replace a notice of use, %s, that came while it ran', async (_, offset) => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, oneCard);
     const refund = await ask(app, orderPage, ids);
     const key = provider.calls[0]!.idempotencyKey;
     const stale = (await provider.findOrder(provider.calls[0]!.channelOrderNo))!;
     provider.lookupScript.push(async () => {
-      const later = new Date(app.clock.now().getTime() + 1000).toISOString();
+      const later = new Date(app.clock.now().getTime() + offset).toISOString();
       await app.notify(provider.orderStatusWebhook(key, 'INUSE', later));
       return stale;
     });
@@ -432,14 +435,14 @@ describe('how much the buyer gets back', () => {
     expect((await cards())[0]!.providerOrderStatus).toBe('INUSE');
   });
 
-  it('counts a notice of use that came while the provider was asked', async () => {
+  it.each([1000, 0])('counts a notice of use that came while the provider was asked, %i ms after it was', async (offset) => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, oneCard);
     const refund = await ask(app, orderPage, ids);
     const key = provider.calls[0]!.idempotencyKey;
     const stale = (await provider.findOrder(provider.calls[0]!.channelOrderNo))!; // not installed
     provider.lookupScript.push(async () => {
-      await app.notify(provider.orderStatusWebhook(key, 'INUSE', new Date(app.clock.now().getTime() + 1000).toISOString()));
+      await app.notify(provider.orderStatusWebhook(key, 'INUSE', new Date(app.clock.now().getTime() + offset).toISOString()));
       return stale;
     });
 
