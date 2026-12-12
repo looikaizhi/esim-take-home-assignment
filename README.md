@@ -152,7 +152,7 @@ Open `http://localhost:3100/admin` and log in with `ADMIN_PASSWORD` from `.env`.
 - **Orders**: each eSIM's status, and the profit with where every amount comes from. A delivered eSIM can be sent again, and a failed one bought again or as another product.
 - **Refunds**: decide website refunds, say which eSIM a Shopee or Lazada refund was for, and follow the provider's money back.
 - **Listings**: every option's target price next to the one buyers see. Set a price or go back to the default one, and approve large price changes one by one or many at once.
-- **Report**: profit and refund rate by channel, destination and type, for any range of days.
+- **Report**: profit and refund rate by channel, destination and type, for any range of days from 2000 to 2099.
 
 There is one admin. The session is a signed cookie that lasts 12 hours, and that neither scripts nor other sites can use. QR codes and buyers' details appear on no admin page.
 
@@ -252,7 +252,7 @@ The three kinds of refund on each channel, for a card that sells at RM 60 and co
 
 ### The report, and why this one
 
-**Profit and refund rate by channel, destination and type of plan**, for any range of days. The end of `npm run demo` shows one:
+**Profit and refund rate by channel, destination and type of plan**, for any range of days from 2000 to 2099. The end of `npm run demo` shows one:
 
 ```text
 Channel  Destination  Type       Cards  Refunded  Refund rate  Profit

@@ -41,11 +41,10 @@ export async function lockAttempt(
   tx: Prisma.TransactionClient,
   where: Prisma.ProviderOrderWhereUniqueInput,
 ): Promise<ProviderOrder> {
-  const found = await tx.providerOrder.findUnique({
+  const found = await tx.providerOrder.findUniqueOrThrow({
     where,
     include: { esimUnit: { include: { orderItem: { select: { orderId: true } } } } },
   });
-  if (!found) throw new Error(`No purchase attempt matches ${JSON.stringify(where)}`);
   await lockOrder(tx, found.esimUnit.orderItem.orderId);
   return tx.providerOrder.findUniqueOrThrow({ where: { id: found.id } });
 }

@@ -154,8 +154,9 @@ What the order's state leads to:
 | Unknown SKU | Cards are created but not bought. An admin picks the product. Other items continue. |
 | Items or quantity changed after payment | Nothing is bought or removed. `reviewNote` is set for an admin. |
 | Cancelled | Treated as a full refund ([section 9](#9-refunds)). A cancelled order never buys again. |
+| More than 100 eSIMs | The website's is refused (400). A platform's is kept, buys nothing, and `reviewNote` is set for an admin. |
 
-The same website order sent twice returns the first result. The same id with different content returns 409.
+The same website order sent twice returns the first result. The same id with different content returns 409. When more requests come at once than the database has connections for, the ones that cannot start in time get 503 with `Retry-After`. Every request that changes something can be sent again: done once, it does nothing the second time.
 
 ## 7. Buying the eSIM
 

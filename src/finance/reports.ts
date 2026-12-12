@@ -152,5 +152,6 @@ function startOfDay(day: string): Date {
   const date = new Date(`${day}T00:00:00+08:00`);
   const real = !Number.isNaN(date.getTime()) && new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) === day;
   if (!real) throw new InvalidRange(`"${day}" is not a day, such as 2026-01-31`);
+  if (day < '2000-01-01' || day > '2099-12-31') throw new InvalidRange(`${day} is not a day from 2000 to 2099`);
   return date;
 }

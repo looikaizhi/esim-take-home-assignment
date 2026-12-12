@@ -6,6 +6,7 @@ import { parseMoney } from '../../shared/money.js';
 import { parseBody } from '../../shared/parse-body.js';
 import { WebsiteKeyGuard } from './website-key.guard.js';
 import { websiteShop } from './website-shop.js';
+import { cardCount, MAX_CARDS_PER_ORDER, TOO_MANY_CARDS } from '../../orders/order-size.js';
 
 const money = z.string().transform((text, context) => {
   try {
@@ -31,12 +32,13 @@ const paidOrder = z.object({
       z.object({
         itemId: z.string().min(1).max(64),
         sku: z.string().min(1),
-        quantity: z.int().min(1),
+        quantity: z.int().min(1).max(MAX_CARDS_PER_ORDER, TOO_MANY_CARDS),
         unitPriceMyr: money,
       }),
     )
     .min(1)
-    .refine((items) => new Set(items.map((item) => item.itemId)).size === items.length, 'item ids must differ'),
+    .refine((items) => new Set(items.map((item) => item.itemId)).size === items.length, 'item ids must differ')
+    .refine((items) => cardCount(items) <= MAX_CARDS_PER_ORDER, TOO_MANY_CARDS),
   buyer: z
     .object({
       id: z.string().min(1),

@@ -12,6 +12,8 @@ import type { Decimal } from '../shared/money.js';
 import { Secrets } from '../shared/secrets.js';
 import type { BuyerDetails, ChannelOrder } from './channel-order.js';
 import { lockOrder } from './lock-order.js';
+import { cardCount, MAX_CARDS_PER_ORDER } from './order-size.js';
+import { flagForReview } from './flag-for-review.js';
 
 export interface Received {
   order: Order;
@@ -187,8 +189,16 @@ export class OrderIntake {
     }));
   }
 
-  /** A card for each unit; and on the website, where we are the ones paid, the income. */
+  /**
+   * A card for each unit; and on the website, where we are the ones paid, the income. An order of
+   * more eSIMs than an order may have gets none, for an admin to look at.
+   */
   private async onPaid(tx: Prisma.TransactionClient, shop: Shop, order: Order & { items: OrderItem[] }): Promise<void> {
+    const count = cardCount(order.items);
+    if (count > MAX_CARDS_PER_ORDER) {
+      await flagForReview(tx, order.id, `It has ${count} eSIMs, more than the ${MAX_CARDS_PER_ORDER} an order may have: none is bought`);
+      return;
+    }
     if (shop.channel === 'WEBSITE') {
       const { id, buyerPaidMyr, paidAt } = order;
       if (!buyerPaidMyr || !paidAt) throw new Error(`Website order ${id} came without its payment`);

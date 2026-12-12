@@ -3,6 +3,9 @@ import { Prisma } from '../generated/prisma/client.js';
 export const Decimal = Prisma.Decimal;
 export type Decimal = Prisma.Decimal;
 
+/** The most an amount of money can be: the database keeps 12 digits, 2 after the point. */
+const MAX_MONEY = new Decimal('9999999999.99');
+
 /** Reads an amount from outside exactly as written, and rejects one we could only store rounded. */
 export function parseMoney(value: string | number): Decimal {
   // JSON numbers arrive as floats. Their shortest text form is what the sender wrote.
@@ -10,6 +13,7 @@ export function parseMoney(value: string | number): Decimal {
   if (!/^-?\d+(\.\d+)?$/.test(text)) throw new Error(`"${text}" is not an amount of money`);
   const amount = new Decimal(text);
   if (amount.decimalPlaces() > 2) throw new Error(`${text} has more than 2 decimal places`);
+  if (amount.abs().gt(MAX_MONEY)) throw new Error(`${text} is more than an amount of money can be here, ${MAX_MONEY.toFixed(2)}`);
   return amount;
 }
 

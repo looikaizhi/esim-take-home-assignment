@@ -23,14 +23,23 @@ export function verifyProviderSignature(rawBody: string, secret: string): boolea
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return false;
   const given = (body as Record<string, unknown>).sign;
   if (typeof given !== 'string') return false;
-  const expected = providerSignature(body as Record<string, unknown>, secret);
+  let expected: string;
+  try {
+    expected = providerSignature(body as Record<string, unknown>, secret);
+  } catch {
+    return false; // nested deeper than any body of the provider's
+  }
   return given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
 
-function flatten(value: unknown, path: string): string[] {
+/** Deeper than any body of the provider's, which is a few levels: so never deeper than the call stack goes. */
+const MAX_DEPTH = 32;
+
+function flatten(value: unknown, path: string, depth = 0): string[] {
   if (value === null || value === undefined || value === '') return [];
   if (typeof value === 'object') {
-    return Object.entries(value).flatMap(([key, item]) => flatten(item, path ? `${path}.${key}` : key));
+    if (depth >= MAX_DEPTH) throw new Error(`Nested deeper than ${MAX_DEPTH}`);
+    return Object.entries(value).flatMap(([key, item]) => flatten(item, path ? `${path}.${key}` : key, depth + 1));
   }
   return [`${path}${String(value)}`];
 }

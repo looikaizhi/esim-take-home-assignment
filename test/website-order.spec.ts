@@ -1,10 +1,15 @@
+import http, { type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { OrderIntake } from '../src/orders/order-intake.js';
 import { Secrets } from '../src/shared/secrets.js';
 import { seedChina } from './support/catalogue.js';
 import { useTestDatabase } from './support/database.js';
 import { FakeProvider, signed } from './support/fake-provider.js';
 import { cardsOf, oneCard, order, startFlow } from './support/flow.js';
+import { testWebsiteKey } from './support/app.js';
 import { assertInvariants } from './support/invariants.js';
 
 const db = useTestDatabase();
@@ -89,6 +94,67 @@ describe('a website order', () => {
       ['PROVIDER_COST', 'eSIM cost', '-2.48', 'USD', '4.00', '-9.92'],
       ['PROVIDER_COST', 'eSIM cost', '-12.18', 'USD', '4.00', '-48.72'],
     ]);
+  });
+
+  it.each([
+    ['101 of one plan', [{ ...oneCard.items[0]!, quantity: 101 }]],
+    ['60 and 41 of two', [{ ...oneCard.items[0]!, quantity: 60 }, { ...oneCard.items[0]!, itemId: '2', quantity: 41 }]],
+    ['a number of cards no order could hold', [{ ...oneCard.items[0]!, quantity: 10_000_000 }]],
+  ])('is refused, with nothing kept, for more than 100 eSIMs: %s', async (_, items) => {
+    const app = await start();
+    const answer = await app.placeOrder({ ...oneCard, orderId: 'W-BIG', items }).expect(400);
+
+    expect(answer.body.message).toContain('100 eSIMs');
+    expect([await db.order.count(), await db.esimUnit.count(), await db.financeEntry.count()]).toEqual([0, 0, 0]);
+  });
+
+  it('answers 503, to be sent again, when the database has no connection free in time', async () => {
+    const app = await start();
+    const busy = new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
+    vi.spyOn(app.app.get(OrderIntake), 'receive').mockRejectedValueOnce(busy);
+
+    const answer = await app.placeOrder(oneCard).expect(503);
+    expect(answer.headers['retry-after']).toBe('1');
+    expect(await db.order.count()).toBe(0);
+    await app.placeOrder(oneCard).expect(200); // sent again
+    expect(await db.esimUnit.count()).toBe(1);
+  });
+
+  it('answers each of 500 copies of an order sent at once with the order or 503, and keeps it once', async () => {
+    const app = await start();
+    await app.app.listen(0, '127.0.0.1');
+    const { port } = (app.app.getHttpServer() as Server).address() as AddressInfo;
+    // 200 connections at a time: more than this machine queues are refused before they reach the system.
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 200 });
+    onTestFinished(() => agent.destroy());
+    const send = () =>
+      new Promise<{ status: number; body: { orderPage?: string } }>((resolve, reject) => {
+        const body = JSON.stringify(oneCard);
+        const sent = http.request(
+          { agent, port, host: '127.0.0.1', path: '/website/orders', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-api-key': testWebsiteKey } },
+          (answer) => {
+            let text = '';
+            answer.on('data', (chunk: Buffer) => (text += chunk));
+            answer.on('end', () => resolve({ status: answer.statusCode!, body: JSON.parse(text) }));
+          },
+        );
+        sent.on('error', reject);
+        sent.end(body);
+      });
+    const answers = await Promise.all(Array.from({ length: 500 }, send));
+
+    const statuses = [...new Set(answers.map((a) => a.status))].sort();
+    expect(statuses.every((status) => status === 200 || status === 503), `statuses ${statuses.join(', ')}`).toBe(true);
+    expect(new Set(answers.filter((a) => a.status === 200).map((a) => a.body.orderPage)).size).toBe(1);
+    expect([await db.order.count(), await db.esimUnit.count(), await db.providerOrder.count()]).toEqual([1, 1, 1]);
+    expect((await db.financeEntry.findMany()).map((e) => e.label).sort()).toEqual(['Buyer paid', 'Gateway fee']);
+  }, 60_000);
+
+  it('takes an order of 100 eSIMs, the most an order may have', async () => {
+    const app = await start();
+    await app.placeOrder({ ...oneCard, orderId: 'W-100', totalPaidMyr: '1488.00', items: [{ ...oneCard.items[0]!, quantity: 100 }] }).expect(200);
+
+    expect([await db.esimUnit.count(), await db.providerOrder.count()]).toEqual([100, 100]);
   });
 
   it('returns the first answer when the same order comes again, and 409 when its content differs', async () => {

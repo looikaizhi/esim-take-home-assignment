@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderDetail, OrderList, ProviderRefundDetail, RefundDetail } from '../src/admin/api.js';
+import { TodoList } from '../src/admin/todo-list.js';
+import { Prisma } from '../src/generated/prisma/client.js';
 import type { ChannelRefund } from '../src/refunds/channel-refund.js';
 import { Decimal } from '../src/shared/money.js';
 import { approveRefund, logIn } from './support/admin.js';
@@ -51,6 +53,19 @@ async function shopee(app: App, refunds: ChannelRefund[] = [], order = paid()) {
 const website = async (app: App, order: object = twoCards) => (await app.placeOrder(order).expect(200)).body.orderPage as string;
 const orderId = async () => (await db.order.findFirstOrThrow()).id;
 const order = async (app: App): Promise<OrderDetail> => (await app.admin.get(`orders/${await orderId()}`).expect(200)).body;
+
+describe('a busy database', () => {
+  it('makes an admin page answer 503, to be asked again', async () => {
+    const app = await startMarketplace(db, provider);
+    const admin = await logIn(app.app);
+    const busy = new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
+    vi.spyOn(app.app.get(TodoList), 'list').mockRejectedValueOnce(busy);
+
+    const answer = await admin.get('todo').expect(503);
+    expect(answer.headers['retry-after']).toBe('1');
+    await admin.get('todo').expect(200);
+  });
+});
 
 describe('the orders page', () => {
   it('lists orders, the newest first, with their cards and profit', async () => {

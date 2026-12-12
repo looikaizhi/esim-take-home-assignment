@@ -143,6 +143,17 @@ describe('a marketplace order', () => {
     for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
   });
 
+  it('is flagged for an admin, and nothing bought, when it has more than 100 eSIMs', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid({ items: [{ externalItemId: '1', sku: 'SP1-CN-DAY-1GB-03D', quantity: 101, unitPriceMyr: new Decimal('14.88') }] }));
+    await app.pushed('SP1', '260115ABC');
+    await app.purchases();
+
+    const [order] = await orders();
+    expect(order!.reviewNote).toBe('It has 101 eSIMs, more than the 100 an order may have: none is bought');
+    expect([await db.esimUnit.count(), provider.calls.length, await db.financeEntry.count()]).toEqual([0, 0, 0]);
+  });
+
   it('is flagged for an admin when its items change after payment, and nothing is bought or refunded', async () => {
     const app = await start();
     await app.platformHas('SP1', paid());
