@@ -10,6 +10,7 @@ import { FakeProvider } from './support/fake-provider.js';
 import { MINUTE, startFlow } from './support/flow.js';
 import type { InMemoryMarketplace } from './support/in-memory-marketplace.js';
 import { assertInvariants } from './support/invariants.js';
+import { signal } from './support/signal.js';
 
 const db = useTestDatabase();
 let provider: FakeProvider;
@@ -329,10 +330,8 @@ describe('prices pushed at the same time', () => {
   function holdFirstPush(shopee: InMemoryMarketplace) {
     const push = shopee.pushPrices.bind(shopee);
     const log: string[] = [];
-    let arrived!: () => void;
-    let release!: () => void;
-    const reached = new Promise<void>((resolve) => (arrived = resolve));
-    const released = new Promise<void>((resolve) => (release = resolve));
+    const arrived = signal();
+    const answer = signal();
     let held = false;
     shopee.pushPrices = async (shop, listing, prices) => {
       await push(shop, listing, prices);
@@ -341,12 +340,12 @@ describe('prices pushed at the same time', () => {
       log.push(`sent ${price}`);
       if (!held) {
         held = true;
-        arrived();
-        await released;
+        arrived.release();
+        await answer.reached;
       }
       log.push(`answered ${price}`);
     };
-    return { reached, release, log };
+    return { reached: arrived.reached, release: answer.release, log };
   }
 
   /** The price SP1's buyers see now: the last one the platform took. */

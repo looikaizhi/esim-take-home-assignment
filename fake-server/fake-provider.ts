@@ -25,6 +25,10 @@ export interface FakeProviderOptions {
   callbackUrl: string;
   port?: number;
   notifyAfterMs?: number;
+  /** For tests: runs once a key has sold, again too, before the answer or webhook; the answer waits for it. */
+  afterSale?: () => Promise<void>;
+  /** For tests: runs once an order lookup is read, before its answer; the answer waits for it. */
+  beforeLookupReply?: (channelOrderNo: string) => Promise<void>;
   /** How long a late answer takes. */
   lateAfterMs?: number;
 }
@@ -138,6 +142,7 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
     if (!catalogue.some((product) => product.productCode === productCode)) return reply(refuse('4001'));
 
     const sale = sell(idempotencyKey, channelOrderNo, productCode);
+    if (options.afterSale) await options.afterSale();
     const accepted = ok({ orderNo: sale.orderNo });
     const notifyAfter = options.notifyAfterMs ?? 0;
     switch (misbehaviour) {
@@ -208,7 +213,9 @@ export async function startFakeProvider(options: FakeProviderOptions): Promise<F
         const found = [...sales.values()].filter(
           (s) => s.channelOrderNo === body.channelOrderNo || s.orderNo === body.orderNo || s.iccid === body.iccid,
         );
-        return reply(ok({ list: found.map(orderInfo) }));
+        const snapshot = found.map(orderInfo);
+        if (options.beforeLookupReply) await options.beforeLookupReply(String(body.channelOrderNo));
+        return reply(ok({ list: snapshot }));
       }
       case '/eSIMApi/v2/order/terminate': {
         const sale = [...sales.values()].find((s) => s.orderNo === body.orderNo && s.iccid === body.iccid);

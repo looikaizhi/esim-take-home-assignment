@@ -9,6 +9,7 @@ import { FakeProvider } from './support/fake-provider.js';
 import { cardsOf, MINUTE, oneCard as websiteOrder } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
 import { paid, startMarketplace, unpaid } from './support/marketplace.js';
+import { signal } from './support/signal.js';
 
 const db = useTestDatabase();
 let provider: FakeProvider;
@@ -322,6 +323,41 @@ describe('which card a refund is for', () => {
     await app.deliveries();
 
     expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED', 'DELIVERED']);
+  });
+
+  it('approved and confirmed while its message is being sent: it stays refunded, the other two go out once, and the order ships once', async () => {
+    const app = await start();
+    await reports(app, shopee);
+    await bringEsims(app);
+    const chat = app.marketplace('SHOPEE');
+    const send = chat.sendEsim.bind(chat);
+    const sending = signal();
+    const answer = signal();
+    vi.spyOn(chat, 'sendEsim').mockImplementationOnce(async (shop, id, card) => {
+      await send(shop, id, card); // the buyer has it; the chat's answer is late
+      sending.release();
+      await answer.reached;
+    });
+
+    const delivering = app.deliveries();
+    await sending.reached;
+    const [first] = await cards();
+    expect(first).toMatchObject({ status: 'ISSUED', deliveryStartedAt: app.clock.now() });
+    await reports(app, shopee, [refund({ status: 'APPROVED' })]);
+    await app.channelRefunds.confirm(await caseId(), [first!.id]);
+    answer.release();
+    await delivering;
+
+    expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED', 'DELIVERED']);
+    expect((await cards())[0]!.deliveredAt).toBeNull();
+    expect(chat.messages.map((m) => m.text.split('\n')[0])).toEqual([
+      'Your eSIM: Card 1 of 3',
+      'Your eSIM: Card 2 of 3',
+      'Your eSIM: Card 3 of 3',
+    ]);
+    expect(chat.shipped).toEqual([{ shopCode: 'SP1', externalOrderId: ID }]);
+    expect(provider.sales.size).toBe(3);
+    expect(await ledger()).toEqual([cost, cost, cost]);
   });
 
   it('not bought, and confirmed: it is cancelled, the other two work, and the order ships', async () => {
