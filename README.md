@@ -246,6 +246,8 @@ The tests need the first three steps above. They run the real system on a real P
 
 After each test of orders and refunds, three things must hold: every eSIM the provider sold has exactly one cost row, no eSIM is on two cards, and no hidden QR code is shown. One more test runs the demo, twice.
 
+Four tests run two instances of the system side by side, which it does not do, and show what would go wrong: a card sent twice, an older settlement figure saved over a newer one, and two listing prices out of order. They are marked as expected to fail (`it.fails`), and the problems are listed under [With more time](#with-more-time).
+
 The tests create their own database, `esim_test`, and empty it as they go, so they refuse to run on a database whose name does not end in `_test`. On Windows, start them from `D:\...` rather than `d:\...`: from a lower-case drive letter, Vitest loads nothing and reports a `SyntaxError`.
 
 ## Listing grouping
