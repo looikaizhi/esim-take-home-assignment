@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { misbehaviourOf, startFakeProvider, type FakeProvider } from '../../fake-server/fake-provider.js';
+import { providerEventKey } from '../../src/provider/signature.js';
 import type { Config } from '../../src/shared/config.js';
 
 export const scenarios = [
@@ -118,7 +118,8 @@ export class Simulator {
           key,
           at: new Date().toISOString(),
           eventType,
-          hash: createHash('sha256').update(raw).digest('hex'),
+          // The key the system stores the event under, to find it there.
+          hash: providerEventKey(JSON.parse(raw)),
           name:
             this.replays.get(key) ??
             (eventType === 4

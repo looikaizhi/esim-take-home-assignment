@@ -8,6 +8,8 @@ const COOKIE = 'admin_session';
 const LASTS_MS = 12 * HOUR;
 const MAX_FAILURES = 10;
 const FAILURES_FORGOTTEN_MS = 15 * 60 * 1000;
+/** Addresses remembered, those that sent a wrong password last: a bound on memory, whatever comes. */
+const MAX_ADDRESSES = 10_000;
 
 /**
  * The one admin's sessions. A session is a cookie with the time it ends, signed: nothing is stored.
@@ -17,7 +19,7 @@ const FAILURES_FORGOTTEN_MS = 15 * 60 * 1000;
 export class AdminSessions {
   private readonly password: Buffer;
   private readonly key: Buffer;
-  /** When each address last sent a wrong password. */
+  /** When each address last sent a wrong password; the one that sent one longest ago first. */
   private readonly failures = new Map<string, number[]>();
 
   constructor(
@@ -32,10 +34,13 @@ export class AdminSessions {
   logIn(password: string, address: string, https: boolean): { cookie: string } | 'wrong password' | 'too many tries' {
     const now = this.clock.now().getTime();
     const failures = (this.failures.get(address) ?? []).filter((at) => now - at < FAILURES_FORGOTTEN_MS);
+    if (failures.length === 0) this.failures.delete(address);
     if (failures.length >= MAX_FAILURES) return 'too many tries';
     // Compares digests, so the time taken says nothing about the password or its length.
     if (!timingSafeEqual(digest(password), this.password)) {
+      this.failures.delete(address); // so that it goes last
       this.failures.set(address, [...failures, now]);
+      if (this.failures.size > MAX_ADDRESSES) this.failures.delete(this.failures.keys().next().value!);
       return 'wrong password';
     }
     const ends = String(now + LASTS_MS);

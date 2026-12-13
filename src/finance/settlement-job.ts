@@ -119,12 +119,13 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
       await lockOrder(tx, orderId);
       const prefix = `settlement:${orderId}:`;
       const saved = async () => {
-        const rows = await tx.financeEntry.findMany({ where: { ref: { startsWith: prefix } }, orderBy: { ref: 'asc' } });
+        // By order first: its index finds the rows, which LIKE on ref could not.
+        const rows = await tx.financeEntry.findMany({ where: { orderId, ref: { startsWith: prefix } }, orderBy: { ref: 'asc' } });
         return rows.map((row) => `${row.ref} ${row.amountMyr.toFixed(2)}`).join();
       };
       const before = await saved();
       await tx.financeEntry.updateMany({
-        where: { ref: { startsWith: prefix, notIn: entries.map(({ id }) => prefix + id) } },
+        where: { orderId, ref: { startsWith: prefix, notIn: entries.map(({ id }) => prefix + id) } },
         data: { amount: 0, amountMyr: 0 },
       });
       for (const { id, label, amountMyr, at } of entries) {

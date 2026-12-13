@@ -7,9 +7,20 @@ import { createHash, timingSafeEqual } from 'node:crypto';
  * (data.list.0.iccid), which extends the dot-path rule and keeps every value distinct.
  */
 export function providerSignature(body: Record<string, unknown>, secret: string): string {
+  return createHash('md5').update(secret + signedText(body) + secret).digest('hex');
+}
+
+/**
+ * The key an event is kept under: of what the signature covers. Spacing, the order of fields and
+ * empty values change nothing that is signed, so they cannot make an event new.
+ */
+export function providerEventKey(body: Record<string, unknown>): string {
+  return createHash('sha256').update(signedText(body)).digest('hex');
+}
+
+function signedText(body: Record<string, unknown>): string {
   const { sign: _, ...fields } = body;
-  const joined = flatten(fields, '').sort().join('');
-  return createHash('md5').update(secret + joined + secret).digest('hex');
+  return flatten(fields, '').sort().join('');
 }
 
 /** Checks the signature of a raw request body, before anything else reads it. */

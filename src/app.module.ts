@@ -13,12 +13,13 @@ import { RefundsModule } from './refunds/refunds.module.js';
 import type { Config } from './shared/config.js';
 import { BusyFilter } from './shared/busy.filter.js';
 import { RefuseNul } from './shared/refuse-nul.middleware.js';
+import { securityHeaders } from './shared/security-headers.js';
 import { SharedModule } from './shared/shared.module.js';
 
 @Module({})
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(RefuseNul).forRoutes('{*path}');
+    consumer.apply(securityHeaders, RefuseNul).forRoutes('{*path}');
   }
 
   static with(config: Config): DynamicModule {

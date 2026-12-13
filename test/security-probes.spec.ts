@@ -149,6 +149,31 @@ describe('A08 duplicate refund', () => {
   });
 });
 
+describe('A12 webhook replay', () => {
+  it('stores a signed provider event once, however its body is spaced, reordered or padded with empty fields', async () => {
+    const app = await startFlow(provider);
+    await app.placeOrder(oneCard).expect(200);
+    await app.purchases();
+    const raw = provider.issuedWebhook((await cardsOf(db))[0]!.attempts[0]!.idempotencyKey);
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    // None of these changes what the signature covers, so each is still signed.
+    const variants = [
+      raw,
+      JSON.stringify(body, null, 2),
+      JSON.stringify(Object.fromEntries(Object.entries(body).reverse())),
+      JSON.stringify({ ...body, padding: null }),
+      JSON.stringify({ ...body, padding: {}, more: [], text: '' }),
+    ];
+
+    for (const variant of variants) await app.sendWebhook(variant).expect(200);
+
+    expect(await db.inboundEvent.count({ where: { source: 'PROVIDER' } })).toBe(1);
+    await app.events();
+    await app.deliveries();
+    expect((await cardsOf(db)).map((c) => c.status)).toEqual(['DELIVERED']);
+  });
+});
+
 const INJECTIONS = [
   "' OR '1'='1",
   "'; DROP TABLE \"Order\"; --",
@@ -300,6 +325,35 @@ describe('A17 session and CSRF', () => {
       .query({ code: 'c', shop_id: '1', state: `${shop.id}.${Date.now() + 60_000}.forged` });
     expect(answer.status).toBe(400);
     expect(await db.shopCredential.count()).toBe(0);
+  });
+});
+
+describe('response headers', () => {
+  it('let no other site frame a page, nor a browser guess a type, and do not name the framework', async () => {
+    const app = await startFlow(provider);
+    const { orderPage } = (await app.placeOrder(oneCard).expect(200)).body as { orderPage: string };
+    const api = request(app.app.getHttpServer());
+
+    const answers = {
+      'order page': await api.get(orderPage).set('accept', 'text/html'),
+      'order page JSON': await app.orderPage(orderPage),
+      'admin API, logged out': await api.get('/admin/api/session'),
+      health: await api.get('/health'),
+      'no such address': await api.get('/nowhere'),
+    };
+    for (const [what, answer] of Object.entries(answers)) {
+      expect(answer.headers['x-frame-options'], what).toBe('DENY');
+      expect(answer.headers['content-security-policy'], what).toBe("frame-ancestors 'none'");
+      expect(answer.headers['x-content-type-options'], what).toBe('nosniff');
+      expect(answer.headers['x-powered-by'], what).toBeUndefined();
+      expect(answer.headers['strict-transport-security'], what).toBeUndefined(); // not over HTTPS
+    }
+  });
+
+  it('tell a browser to come back only over HTTPS once it came over HTTPS', async () => {
+    const app = await startFlow(provider);
+    const answer = await request(app.app.getHttpServer()).get('/health').set('x-forwarded-proto', 'https').expect(200);
+    expect(answer.headers['strict-transport-security']).toBe('max-age=31536000');
   });
 });
 

@@ -249,6 +249,7 @@ model ProviderOrder {
 
   @@unique([esimUnitId, attemptNo])
   @@index([status, nextRunAt])
+  @@index([iccid])
 }
 
 // ---------- Refunds ----------
@@ -285,6 +286,7 @@ model RefundItem {
   providerRefundedAt  DateTime?
 
   @@unique([refundCaseId, esimUnitId])
+  @@index([esimUnitId])
 }
 
 // ---------- Money and events ----------
@@ -305,6 +307,7 @@ model FinanceEntry {
   occurredAt DateTime
 
   @@index([orderId])
+  @@index([esimUnitId])
 }
 
 model InboundEvent {

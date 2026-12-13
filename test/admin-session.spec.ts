@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { AdminSessions } from '../src/admin/admin-sessions.js';
 import { startApp, testAdminPassword } from './support/app.js';
 import { useTestDatabase } from './support/database.js';
 
@@ -96,5 +97,27 @@ describe("the admin's session", () => {
     await app.logIn(testAdminPassword).expect(429);
     app.clock.advance(15 * 60 * 1000);
     await app.logIn(testAdminPassword).expect(204);
+  });
+
+  it('takes a password only as JSON, so that a form on another site can neither log in nor lock the admin out', async () => {
+    const app = await start();
+    const post = () => app.api().post('/admin/api/session');
+    for (let i = 0; i < 10; i++) await post().type('form').send({ password: 'wrong' }).expect(415);
+    await post().type('form').send({ password: testAdminPassword }).expect(415);
+    await post().set('content-type', 'text/plain').send(JSON.stringify({ password: 'wrong' })).expect(415);
+
+    await app.logIn(testAdminPassword).expect(204);
+  });
+
+  it('remembers the wrong passwords of the 10 000 addresses that sent one last, so that it never runs out of memory', async () => {
+    const app = await start();
+    const sessions = app.app.get(AdminSessions);
+    for (let i = 0; i < 10; i++) sessions.logIn('wrong', 'first', false);
+    expect(sessions.logIn(testAdminPassword, 'first', false)).toBe('too many tries');
+
+    for (let i = 0; i < 9_999; i++) sessions.logIn('wrong', `other-${i}`, false);
+    expect(sessions.logIn(testAdminPassword, 'first', false)).toBe('too many tries'); // still one of the 10 000
+    sessions.logIn('wrong', 'one-more', false);
+    expect(sessions.logIn(testAdminPassword, 'first', false)).toEqual({ cookie: expect.any(String) });
   });
 });

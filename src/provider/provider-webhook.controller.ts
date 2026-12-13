@@ -1,10 +1,9 @@
-import { createHash } from 'node:crypto';
 import { BadRequestException, Controller, HttpCode, Post, Req, UnauthorizedException } from '@nestjs/common';
 import { Clock } from '../shared/clock.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { parseProviderEvent } from './provider-events.js';
-import { verifyProviderSignature } from './signature.js';
+import { providerEventKey, verifyProviderSignature } from './signature.js';
 
 @Controller('webhooks/provider')
 export class ProviderWebhookController {
@@ -20,7 +19,7 @@ export class ProviderWebhookController {
   async receive(@Req() request: { rawBody?: Buffer }) {
     const raw = request.rawBody?.toString('utf8') ?? '';
     if (!verifyProviderSignature(raw, this.config.provider.secret)) throw new UnauthorizedException();
-    const body: unknown = JSON.parse(raw);
+    const body = JSON.parse(raw) as Record<string, unknown>; // an object: the signature checked that
     try {
       parseProviderEvent(body);
     } catch {
@@ -33,13 +32,13 @@ export class ProviderWebhookController {
       data: [
         {
           source: 'PROVIDER',
-          dedupKey: createHash('sha256').update(raw).digest('hex'),
+          dedupKey: providerEventKey(body),
           payload: body as object,
           receivedAt: now,
           nextRunAt: now,
         },
       ],
-      skipDuplicates: true, // the same body again: stored already
+      skipDuplicates: true, // the same signed event again: stored already
     });
     return { code: '0000', msg: 'success' };
   }
