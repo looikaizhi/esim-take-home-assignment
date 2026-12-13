@@ -290,7 +290,15 @@ The tests need the first three steps above. They run the real system on a real P
 | **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock, two price changes at once |
 | **The edges** | Signatures, encryption, logs without personal data, the admin's login, and no QR code of a held or refunded card on any page |
 
-After each test of orders and refunds, three things must hold: every eSIM the provider sold has exactly one cost row, no eSIM is on two cards, and no hidden QR code is shown. One more test runs the demo, twice.
+After each test of orders and refunds, these must hold:
+
+- every eSIM the provider sold has exactly one cost row, and no eSIM is on two cards;
+- no hidden QR code is shown;
+- an unpaid order has no card, and every card of a paid, cancelled order has an approved refund or was never bought, with no purchase left to make;
+- every message we received is done, still to be tried, or given up for an admin, and one an admin ignored stays so;
+- a refund an admin must confirm a card for offers one.
+
+One more test runs the demo, twice.
 
 Four tests run two instances of the system side by side, which it does not do, and show what would go wrong: a card sent twice, an older settlement figure saved over a newer one, and two listing prices out of order. They are marked as expected to fail (`it.fails`), and the problems are listed under [With more time](#with-more-time).
 

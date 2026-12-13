@@ -19,6 +19,37 @@ export async function assertInvariants(
   expect(new Set(cards.map((card) => card.iccid)).size, 'each ICCID on one card').toBe(cards.length);
   for (const card of cards) expect(sold.get(card.iccid!)?.lpa, `card ${card.id}`).toBe(card.lpa);
 
+  // A card only for a paid order; none of a cancelled order is left unrefunded, nor anything left to buy one cancelled.
+  expect(await db.esimUnit.count({ where: { orderItem: { order: { paidAt: null } } } }), 'cards of unpaid orders').toBe(0);
+  const notRefunded = await db.esimUnit.count({
+    where: {
+      orderItem: { order: { paidAt: { not: null }, cancelledAt: { not: null } } },
+      status: { not: 'CANCELLED' },
+      refundItems: { none: { activeUnitId: { not: null }, refundCase: { status: 'APPROVED' } } },
+    },
+  });
+  expect(notRefunded, 'cards of a cancelled order without an approved refund').toBe(0);
+  // Never sent, so nothing to look up: a cancelled card has no such purchase left to make.
+  const stillToBuy = await db.providerOrder.count({ where: { status: 'PENDING', tries: 0, nextRunAt: { not: null }, esimUnit: { status: 'CANCELLED' } } });
+  expect(stillToBuy, 'purchases still due for cancelled cards').toBe(0);
+
+  // An event is done, still to be tried, or given up after 20 tries: an admin's ignoring it stands, and none is lost.
+  expect(await db.inboundEvent.count({ where: { processedAt: { not: null }, nextRunAt: { not: null } } }), 'events done and due').toBe(0);
+  expect(await db.inboundEvent.count({ where: { processedAt: null, nextRunAt: null, tries: { lt: 20 } } }), 'events neither done nor due').toBe(0);
+
+  // A refund an admin must confirm a card for offers one to confirm.
+  for (const app of runningApps) {
+    const admin = await logIn(app);
+    for (let page = 1; ; page++) {
+      const { refunds, total } = (await admin.get(`refunds?show=all&page=${page}`).expect(200)).body as {
+        refunds: { id: string; needs: string | null; choices: unknown[] }[];
+        total: number;
+      };
+      for (const refund of refunds) if (refund.needs === 'confirm-card') expect(refund.choices.length, `refund ${refund.id} offers a card`).toBeGreaterThan(0);
+      if (refunds.length === 0 || page * 20 >= total) break;
+    }
+  }
+
   // No order page shows the QR code of a card that is not delivered, or is held or stopped.
   const hidden = await db.esimUnit.findMany({
     where: { lpa: { not: null }, OR: [{ status: { not: 'DELIVERED' } }, { refundItems: { some: { activeUnitId: { not: null } } } }] },

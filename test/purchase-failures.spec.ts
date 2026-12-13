@@ -460,6 +460,8 @@ describe('an admin retry', () => {
       await app.placeOrder(oneCard).expect(200);
       const { id } = await card();
       await db.esimUnit.update({ where: { id }, data: { status } });
+      // As stopping a card does: its purchase not started yet is cancelled with it.
+      if (status === 'CANCELLED') await db.providerOrder.updateMany({ where: { esimUnitId: id }, data: { status: 'CANCELLED', activeUnitId: null, nextRunAt: null } });
 
       await expect(app.admin.retry(id)).rejects.toThrow(`Card ${id} is ${status}: only a failed card can be retried`);
 

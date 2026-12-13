@@ -286,6 +286,37 @@ describe('reading Lazada', () => {
     expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92']);
   });
 
+  it.each([
+    ['none', 0, 0],
+    ['exactly a page of 100', 100, 0],
+    ['a page and one', 101, 0],
+    ['a few reverse orders', 0, 3],
+    ['reverse orders filling exactly a page of 10', 0, 10],
+    ['reverse orders filling a page and one', 0, 11],
+  ])('finds every order changed when there are %s', async (_, orders, reverses) => {
+    const app = await connected();
+    const at = now(app) - 30 * MINUTE;
+    const ids = Array.from({ length: orders + reverses }, (_, i) => String(500100200300 + i));
+    ids.forEach((order_id, i) => {
+      // An order changed itself, or only a reverse order of it, its own change being older.
+      const changedItself = i < orders;
+      lazada.placeOrder(LZ1, { order_id, time: changedItself ? at : at - 60 * MINUTE, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+      if (!changedItself) {
+        lazada.putReverse(LZ1, {
+          reverse_order_id: `RV${String(i).padStart(3, '0')}`,
+          trade_order_id: order_id,
+          request_type: 'ONLY_REFUND',
+          time: at,
+          lines: [{ reverse_order_line_id: `RL${i}`, trade_order_line_id: lineOf(order_id), reverse_status: 'REFUND_INIT', refund_amount: 1488 }],
+        });
+      }
+    });
+
+    const found = await app.app.get(LazadaMarketplace).listUpdatedOrders(await app.shop('LZ1'), new Date(at - MINUTE), new Date(now(app) - MINUTE));
+
+    expect([...found].sort()).toEqual(ids);
+  });
+
   it('finds every order changed, even when the list gets shorter while its pages are read', async () => {
     const app = await connected();
     const at = now(app) - 30 * MINUTE;
