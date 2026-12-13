@@ -525,6 +525,23 @@ describe('how much the buyer gets back', () => {
     // 40.00 / 3
     expect((await app.refunds.review(refund)).map((c) => c.paidMyr)).toEqual(['13.33', '13.33', '13.34']);
   });
+
+  it('is nothing for a free gift, which takes none of the sen a voucher leaves over', async () => {
+    const app = await startFlow(provider);
+    const gift = { itemId: '2', sku: 'WEB-CN-DAY-1GB-04D', quantity: 1, unitPriceMyr: '0.00' };
+    const { orderPage, ids } = await delivered(app, { ...oneCard, orderId: 'W2002', totalPaidMyr: '119.97', items: [{ ...oneCard.items[0]!, quantity: 4, unitPriceMyr: '30.00' }, gift] });
+
+    const refund = await ask(app, orderPage, ids);
+
+    // 119.97 x 30 / 120 = 29.9925: 29.99 three times, and the last card at a price takes the 30.00 left.
+    expect((await app.refunds.review(refund)).map((c) => [c.paidMyr, c.defaultMyr])).toEqual([
+      ['29.99', '29.99'],
+      ['29.99', '29.99'],
+      ['29.99', '29.99'],
+      ['30.00', '30.00'],
+      ['0.00', '0.00'],
+    ]);
+  });
 });
 
 describe('a refunded card that is used', () => {

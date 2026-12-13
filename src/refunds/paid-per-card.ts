@@ -3,14 +3,19 @@ import { Decimal, splitMoney } from '../shared/money.js';
 import { byItemId } from '../orders/card-labels.js';
 import { active } from './card-refund.js';
 
-/** What the buyer paid for each card: the order's total, shared out by the cards' prices. */
+/**
+ * What the buyer paid for each card: the order's total, shared out by what was paid for each item
+ * where its channel says, as Lazada does, and otherwise by the cards' prices.
+ */
 export function paidPerCard(order: {
   buyerPaidMyr: Decimal | null;
-  items: { externalItemId: string; unitPriceMyr: Decimal; units: { id: string; seq: number }[] }[];
+  items: { externalItemId: string; unitPriceMyr: Decimal; paidMyr: Decimal | null; quantity: number; units: { id: string; seq: number }[] }[];
 }): Map<string, Decimal> {
+  const byPaid = order.items.every((item) => item.paidMyr !== null);
+  const weight = (item: (typeof order.items)[number]) => (byPaid ? item.paidMyr!.div(item.quantity) : item.unitPriceMyr);
   const cards = [...order.items]
     .sort(byItemId)
-    .flatMap((item) => [...item.units].sort((a, b) => a.seq - b.seq).map((card) => ({ id: card.id, price: item.unitPriceMyr })));
+    .flatMap((item) => [...item.units].sort((a, b) => a.seq - b.seq).map((card) => ({ id: card.id, price: weight(item) })));
   const prices = cards.map((card) => card.price);
   const paid = order.buyerPaidMyr ? splitMoney(order.buyerPaidMyr, prices) : prices;
   return new Map(cards.map((card, index) => [card.id, paid[index]!]));

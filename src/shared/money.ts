@@ -23,17 +23,19 @@ export function roundMoney(amount: Decimal): Decimal {
 }
 
 /**
- * Shares an amount out by weight. The last part takes the rounding difference, so the parts add
- * up; no part ever has the opposite sign.
+ * Shares an amount out by weight. The last part with a weight takes the rounding difference, so
+ * the parts add up and one of weight 0, such as a free gift, gets nothing; no part ever has the
+ * opposite sign. When no part has a weight, they share equally.
  */
 export function splitMoney(total: Decimal, weights: Decimal[]): Decimal[] {
   if (total.lt(0)) return splitMoney(total.neg(), weights).map((part) => part.neg());
   const sum = weights.reduce((a, b) => a.plus(b), new Decimal(0));
   const shares = sum.isZero() ? weights.map(() => new Decimal(1)) : weights;
   const whole = sum.isZero() ? new Decimal(weights.length) : sum;
+  const last = shares.findLastIndex((share) => share.gt(0));
   let left = total;
   return shares.map((share, index) => {
-    const part = index === shares.length - 1 ? left : Decimal.min(left, roundMoney(total.times(share).div(whole)));
+    const part = index === last ? left : Decimal.min(left, roundMoney(total.times(share).div(whole)));
     left = left.minus(part);
     return part;
   });

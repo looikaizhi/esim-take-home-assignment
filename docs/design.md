@@ -296,7 +296,7 @@ For a website order the income rows are real from the start, so only the expecte
 
 - The day is the day the order was placed, Malaysia time, and refunds count back to that day. A past month can therefore change; the page says so.
 - Refund rate = refunded cards ÷ paid cards.
-- An order-level amount is shared across its items by item amount less refunds (by original amount if all was refunded, and on the website, where a refund has its own row). The last item takes the rounding difference, so the parts always add up.
+- An order-level amount is shared across its items by item amount less refunds (by original amount if all was refunded, and on the website, where a refund has its own row). An item's amount is what the buyer paid for it where the channel says, as Lazada does, so a voucher on one item counts for that item's plan; otherwise its price. The last item with an amount takes the rounding difference, so the parts always add up and a free gift gets nothing.
 - Rows containing estimated orders are marked.
 
 ## 11. External integrations

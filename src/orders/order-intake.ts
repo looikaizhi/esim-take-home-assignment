@@ -218,6 +218,7 @@ export class OrderIntake {
       listingVariationId: bySku.get(item.sku)?.id ?? null,
       productCode: bySku.get(item.sku)?.productCode ?? null,
       unitPriceMyr: item.unitPriceMyr,
+      paidMyr: item.paidMyr ?? null,
       quantity: item.quantity,
     }));
   }

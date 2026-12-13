@@ -51,7 +51,9 @@ describe('splitMoney', () => {
     ['10.00', ['0', '0'], ['5.00', '5.00']],
     ['-1.00', ['60', '30'], ['-0.67', '-0.33']],
     ['20.01', ['10', '10', '0'], ['10.01', '10.00', '0.00']], // 10.005 twice would leave less than nothing
-  ])('splits %s by %j, and the last part takes the difference', (total, weights, parts) => {
+    ['119.97', ['30', '30', '30', '30', '0'], ['29.99', '29.99', '29.99', '30.00', '0.00']], // a free gift gets no difference
+    ['89.99', ['30', '0', '30', '30', '0'], ['30.00', '0.00', '30.00', '29.99', '0.00']],
+  ])('splits %s by %j, and the last part with a weight takes the difference', (total, weights, parts) => {
     const split = splitMoney(new Decimal(total), weights.map((w) => new Decimal(w)));
     expect(split.map((part) => part.toFixed(2))).toEqual(parts);
   });

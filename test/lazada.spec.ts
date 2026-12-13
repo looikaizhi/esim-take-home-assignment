@@ -757,6 +757,33 @@ describe('Lazada refunds and money', () => {
     expect((await orderOf(ORDER)).reviewNote).toBeNull();
   });
 
+  it('shares the money by what was paid for each item, so a voucher on one item counts for its own plan', async () => {
+    const app = await connected();
+    await db.providerProduct.updateMany({ data: { netPriceUsd: '10.00' } });
+    lazada.placeOrder(LZ1, {
+      order_id: ORDER,
+      time: now(app),
+      lines: [
+        { sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 60 },
+        { sku: 'LZ1-CN-DATA-5GB-03D', quantity: 1, price: 60 },
+      ],
+    });
+    lazada.sellers.get(LZ1)!.orders.get(ORDER)!.items[0]!.paid_price = '30.00';
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    // 30 + 60 paid, less 8%: 27.60 and 55.20; each eSIM costs USD 10 x 4.00. By the list prices it would be 1.40 each.
+    const day = malaysianDay(app.clock.now());
+    const { rows, total } = await app.reports.build(day, day);
+    expect(rows.map((r) => [r.type, r.profitMyr])).toEqual([
+      ['DAILY_PACK', '-12.40'],
+      ['DATA_PACK', '15.20'],
+    ]);
+    expect([total.profitMyr, total.estimated, provider.calls.length]).toEqual(['2.80', true, 2]);
+    expect(await ledger()).toEqual(['eSIM cost USD -10.00 = -40.00', 'eSIM cost USD -10.00 = -40.00']);
+  });
+
   it('is estimated until Lazada has paid out every transaction, which come in parts', async () => {
     const app = await connected();
     await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);

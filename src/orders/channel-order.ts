@@ -9,8 +9,11 @@ export interface ChannelOrder {
   placedAt: Date;
   paidAt: Date | null;
   buyerPaidMyr: Decimal | null;
-  /** `cancelled`: the channel cancelled this item alone, as Lazada does item by item. */
-  items: { externalItemId: string; sku: string; quantity: number; unitPriceMyr: Decimal; cancelled?: boolean }[];
+  /**
+   * `paidMyr`: what the buyer paid for the item, all its units, where the channel says, as Lazada
+   * does. `cancelled`: the channel cancelled this item alone, as Lazada does item by item.
+   */
+  items: { externalItemId: string; sku: string; quantity: number; unitPriceMyr: Decimal; paidMyr?: Decimal; cancelled?: boolean }[];
   buyer: BuyerDetails | null;
 }
 

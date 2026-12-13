@@ -188,6 +188,7 @@ model OrderItem {
   listingVariation   ListingVariation? @relation(fields: [listingVariationId], references: [id])
   productCode        String? // snapshot of what was sold
   unitPriceMyr       Decimal           @db.Decimal(12, 2)
+  paidMyr            Decimal?          @db.Decimal(12, 2) // what the buyer paid for this item, where the channel says (Lazada)
   quantity           Int
   units              EsimUnit[]
 

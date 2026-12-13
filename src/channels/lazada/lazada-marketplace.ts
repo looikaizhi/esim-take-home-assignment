@@ -400,6 +400,7 @@ function channelOrder(order: LazadaOrder, items: LazadaItem[]): ChannelOrder {
       sku: item.sku || `LAZADA-${item.sku_id ?? item.order_item_id}`,
       quantity: 1,
       unitPriceMyr: item.item_price,
+      paidMyr: item.paid_price,
       cancelled: item.status === 'canceled',
     })),
     buyer: buyerId
