@@ -128,7 +128,8 @@ model ListingVariation {
   priceOverrideMyr  Decimal?        @db.Decimal(12, 2)
   publishedPriceMyr Decimal?        @db.Decimal(12, 2) // what buyers see now
   publishedInStock  Boolean         @default(true)
-  pushError         String?
+  priceError        String? // the last price push failed: sent again even at the same price, as the channel may have taken it
+  stockError        String? // the same for its stock
   orderItems        OrderItem[]
 
   @@unique([listingId, dataOption, daysOption])

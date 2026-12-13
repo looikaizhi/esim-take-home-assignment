@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ShopeeMarketplace } from '../src/channels/shopee/shopee-marketplace.js';
+import { PricePublishJob } from '../src/pricing/price-publish-job.js';
+import { PricePublisher } from '../src/pricing/price-publisher.js';
+import { Decimal } from '../src/shared/money.js';
 import type { TodoEntry } from '../src/admin/api.js';
 import type { FakeShopee } from '../fake-server/fake-shopee.js';
 import { Secrets } from '../src/shared/secrets.js';
@@ -518,11 +522,11 @@ describe('Shopee prices and stock', () => {
     const variation = await db.listingVariation.findUniqueOrThrow({ where: { sku: 'SP1-CN-DAY-1GB-03D' } });
 
     await app.admin.post(`variations/${variation.id}/price`, { priceMyr: '16.00' }).expect(204); // refused: the item is gone
-    expect((await db.listingVariation.findUniqueOrThrow({ where: { id: variation.id } })).pushError).toMatch(/^Price: Shopee refused: error_item_not_found/);
+    expect((await db.listingVariation.findUniqueOrThrow({ where: { id: variation.id } })).priceError).toMatch(/^Shopee refused: error_item_not_found/);
     await publish();
 
     expect(models(SP1, 'CN-DAY-1-3GB-01-03D')).toEqual([['SP1-CN-DAY-1GB-03D', 16, null]]);
-    expect((await db.listingVariation.findUniqueOrThrow({ where: { id: variation.id } })).pushError).toBeNull();
+    expect((await db.listingVariation.findUniqueOrThrow({ where: { id: variation.id } })).priceError).toBeNull();
   });
 
   it('say so when the seller has not created the listing in Shopee', async () => {
@@ -532,7 +536,67 @@ describe('Shopee prices and stock', () => {
     await app.app.get((await import('../src/pricing/price-publish-job.js')).PricePublishJob).runOnce();
 
     const variation = await db.listingVariation.findUniqueOrThrow({ where: { sku: 'SP1-CN-DAY-1GB-03D' } });
-    expect(variation.pushError).toBe('Price: Shopee has no listing whose parent SKU is CN-DAY-1-3GB-01-03D: create it in Seller Centre');
+    expect(variation.priceError).toBe('Shopee has no listing whose parent SKU is CN-DAY-1-3GB-01-03D: create it in Seller Centre');
+  });
+
+  describe("when Shopee took a push but its answer was lost", () => {
+    const LISTING = 'CN-DAY-1-3GB-01-03D'; // one option on SP1
+    async function start() {
+      const app = await connected();
+      const publisher = app.app.get(PricePublisher);
+      await publisher.publishPrices((await option()).listingId);
+      return { app, publisher, market: app.app.get(ShopeeMarketplace) };
+    }
+    const option = () => db.listingVariation.findUniqueOrThrow({ where: { sku: 'SP1-CN-DAY-1GB-03D' } });
+    const providerSells = (active: boolean) => db.providerProduct.update({ where: { productCode: china.dayPass1Gb3Days }, data: { active } });
+    /** The next call of this push reaches Shopee, and its answer is lost. */
+    function answerLost(market: ShopeeMarketplace, push: 'pushPrices' | 'pushStock') {
+      const send = (market[push] as (...args: unknown[]) => Promise<void>).bind(market);
+      vi.spyOn(market, push).mockImplementationOnce(async (...args: unknown[]) => {
+        await send(...args);
+        throw new Error('No answer');
+      });
+    }
+
+    it('sends the price again, even when a stock push of the option fails meanwhile', async () => {
+      const { app, publisher, market } = await start();
+      const { id, listingId } = await option();
+      answerLost(market, 'pushPrices');
+      await app.admin.post(`variations/${id}/price`, { priceMyr: '16.00' }).expect(204);
+      expect(models(SP1, LISTING)).toEqual([['SP1-CN-DAY-1GB-03D', 16, null]]); // taken, but we never heard
+      await providerSells(false);
+      vi.spyOn(market, 'pushStock').mockRejectedValueOnce(new Error('Shopee is down'));
+      await publisher.publishStock(listingId);
+      // Both are shown, as one entry.
+      const failed = (await todo(app)).filter((e) => e.title === 'A price or stock could not be published').map((e) => e.detail);
+      expect(failed).toEqual(['SP1-CN-DAY-1GB-03D: Price: No answer; Stock: Shopee is down']);
+      await providerSells(true);
+
+      // Back to what we last know Shopee had: sent all the same, as it may have taken 16.00.
+      await app.admin.post(`variations/${id}/price`, { priceMyr: '14.88' }).expect(204);
+      await publisher.publishStock(listingId);
+
+      expect(models(SP1, LISTING)).toEqual([['SP1-CN-DAY-1GB-03D', 14.88, 999]]);
+      expect(await option()).toMatchObject({ publishedPriceMyr: new Decimal('14.88'), publishedInStock: true, priceError: null, stockError: null });
+    });
+
+    it('sends the stock again, even when a price push of the option fails meanwhile', async () => {
+      const { app, publisher, market } = await start();
+      const { id, listingId } = await option();
+      await providerSells(false);
+      answerLost(market, 'pushStock');
+      await publisher.publishStock(listingId);
+      expect(models(SP1, LISTING)).toEqual([['SP1-CN-DAY-1GB-03D', 14.88, 0]]); // taken, but we never heard
+      await providerSells(true);
+      vi.spyOn(market, 'pushPrices').mockRejectedValueOnce(new Error('Shopee is down'));
+      await app.admin.post(`variations/${id}/price`, { priceMyr: '16.00' }).expect(204);
+
+      app.clock.advance(MINUTE);
+      await app.app.get(PricePublishJob).runOnce();
+
+      expect(models(SP1, LISTING)).toEqual([['SP1-CN-DAY-1GB-03D', 16, 999]]); // on sale again
+      expect(await option()).toMatchObject({ publishedPriceMyr: new Decimal('16.00'), publishedInStock: true, priceError: null, stockError: null });
+    });
   });
 
   it('are not sent to a shop that is not authorized yet', async () => {
@@ -541,7 +605,7 @@ describe('Shopee prices and stock', () => {
     await app.app.get((await import('../src/pricing/price-publish-job.js')).PricePublishJob).runOnce();
 
     expect(shopee.stats.calls).toEqual([]);
-    expect(await db.listingVariation.count({ where: { pushError: { not: null } } })).toBe(0);
+    expect(await db.listingVariation.count({ where: { OR: [{ priceError: { not: null } }, { stockError: { not: null } }] } })).toBe(0);
     expect(await db.listingVariation.count({ where: { sku: { startsWith: 'WEB' }, publishedPriceMyr: null } })).toBe(0);
   });
 });

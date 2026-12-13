@@ -7,8 +7,9 @@ import { planPrices, priceProblems, staleApprovals, type Approvals } from './pri
 
 /**
  * Sends a listing's prices and stock to its channel, and records them as what buyers see only
- * once the channel has taken them. A push that fails is kept as pushError and tried again by the
- * next run; one that dies halfway is simply sent again.
+ * once the channel has taken them. A push that fails is kept, as priceError or stockError, and
+ * tried again by the next run; one that dies halfway is simply sent again. Each kind keeps its own,
+ * so that one failing never hides that the other may have been taken.
  *
  * The pushes of one listing go one at a time, each planned once the one before is answered:
  * otherwise an earlier answer could record an old price over a newer one, a push could be skipped
@@ -58,11 +59,11 @@ export class PricePublisher {
     });
     const prices = planPrices(listing.variations, this.config.pricing, approved);
     const changedSinceApproval = staleApprovals(prices, approved);
-    const result = (problems: string[], pushError: string | null) => ({ problems, pushError, changedSinceApproval });
+    const result = (problems: string[], priceError: string | null) => ({ problems, priceError, changedSinceApproval });
     const problems = priceProblems(listing.shop.channel, listing.code, prices);
     if (problems.length > 0) return result(problems, null);
     // A push that failed is sent again even when the price is back where it was: the channel may have taken it.
-    const changed = prices.some(({ variation, priceMyr }) => !variation.publishedPriceMyr?.eq(priceMyr) || variation.pushError?.startsWith(PRICE));
+    const changed = prices.some(({ variation, priceMyr }) => !variation.publishedPriceMyr?.eq(priceMyr) || variation.priceError !== null);
     if (!changed) return result([], null);
 
     try {
@@ -75,16 +76,15 @@ export class PricePublisher {
         );
       }
     } catch (error) {
-      const pushError = `${PRICE}${errorLine(error)}`;
-      await this.database.listingVariation.updateMany({ where: { listingId }, data: { pushError } });
-      return result([], pushError);
+      const priceError = errorLine(error);
+      await this.database.listingVariation.updateMany({ where: { listingId }, data: { priceError } });
+      return result([], `${PRICE}${priceError}`);
     }
-    await this.database.$transaction([
-      ...prices.map((p) =>
-        this.database.listingVariation.update({ where: { id: p.variation.id }, data: { publishedPriceMyr: p.priceMyr } }),
+    await this.database.$transaction(
+      prices.map((p) =>
+        this.database.listingVariation.update({ where: { id: p.variation.id }, data: { publishedPriceMyr: p.priceMyr, priceError: null } }),
       ),
-      clearErrors(this.database, { listingId }, PRICE),
-    ]);
+    );
     return result([], null);
   }
 
@@ -96,37 +96,36 @@ export class PricePublisher {
     });
     for (const variation of listing.variations) {
       const inStock = variation.product.active;
-      if (variation.publishedInStock === inStock && !variation.pushError?.startsWith(STOCK)) continue;
+      if (variation.publishedInStock === inStock && variation.stockError === null) continue;
       try {
         if (listing.shop.channel !== 'WEBSITE') {
           await this.marketplaces.adapterFor(listing.shop.channel).pushStock(listing.shop, listing, variation, inStock);
         }
-        await this.database.$transaction([
-          this.database.listingVariation.update({ where: { id: variation.id }, data: { publishedInStock: inStock } }),
-          clearErrors(this.database, { id: variation.id }, STOCK),
-        ]);
+        await this.database.listingVariation.update({ where: { id: variation.id }, data: { publishedInStock: inStock, stockError: null } });
       } catch (error) {
-        stockError = `${STOCK}${errorLine(error)}`;
-        await this.database.listingVariation.update({ where: { id: variation.id }, data: { pushError: stockError } });
+        const line = errorLine(error);
+        stockError = `${STOCK}${line}`;
+        await this.database.listingVariation.update({ where: { id: variation.id }, data: { stockError: line } });
       }
     }
     return stockError;
   }
 }
 
-/** One pushError holds the latest failure, of a price or a stock push; a success clears its own kind. */
 const PRICE = 'Price: ';
 const STOCK = 'Stock: ';
 
-function clearErrors(database: Database, where: { listingId: string } | { id: string }, kind: string) {
-  return database.listingVariation.updateMany({ where: { ...where, pushError: { startsWith: kind } }, data: { pushError: null } });
+/** Why an option's price or stock is not published, both when both failed: for admins. */
+export function pushErrorOf(variation: { priceError: string | null; stockError: string | null }): string | null {
+  const said = [variation.priceError && `${PRICE}${variation.priceError}`, variation.stockError && `${STOCK}${variation.stockError}`];
+  return said.filter((text) => text !== null).join('; ') || null;
 }
 
 export interface PublishResult {
   /** The channel's limits the planned prices would break: nothing was published. */
   problems: string[];
   /** Why the channel did not take them; the job sends them again. */
-  pushError: string | null;
+  priceError: string | null;
   /** SKUs approved at a price that is no longer theirs: they still wait for an admin. */
   changedSinceApproval: string[];
 }

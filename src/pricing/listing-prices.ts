@@ -18,6 +18,9 @@ export interface OptionPrice extends PlannedPrice {
   costMyr: Decimal;
   /** What is left of its price after the channel's fee. */
   leftMyr: Decimal;
+  /** What is left after the fee of the price buyers see now, while it is another: one not published yet. */
+  onSaleLeftMyr: Decimal | null;
+  /** Its price, or the one buyers see now, leaves less than the eSIM costs. */
   belowCost: boolean;
 }
 
@@ -37,7 +40,10 @@ export function listingPrices(listing: ListingWithProducts, config: Pick<Config,
       const { netPriceUsd } = price.variation.product;
       const costMyr = roundMoney(netPriceUsd.times(config.pricing.usdToMyr));
       const leftMyr = roundMoney(price.priceMyr.times(keep));
-      return { ...price, defaultMyr: targetPriceMyr(netPriceUsd, null, config.pricing), costMyr, leftMyr, belowCost: leftMyr.lt(costMyr) };
+      const onSale = price.variation.publishedPriceMyr;
+      const onSaleLeftMyr = onSale && !onSale.eq(price.priceMyr) ? roundMoney(onSale.times(keep)) : null;
+      const belowCost = leftMyr.lt(costMyr) || (onSaleLeftMyr?.lt(costMyr) ?? false);
+      return { ...price, defaultMyr: targetPriceMyr(netPriceUsd, null, config.pricing), costMyr, leftMyr, onSaleLeftMyr, belowCost };
     }),
   };
 }

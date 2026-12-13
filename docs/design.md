@@ -123,8 +123,8 @@ Why it has this shape:
 | Cost changed, price moves more than 20% | Waits for an admin; the old price stays. A provider typo must not make us sell below cost. The admin approves the price they saw; it is checked again when the listing's turn comes, and if the cost changed meanwhile it waits again. |
 | An override would break Shopee's 7× | Rejected |
 | A cost change would break Shopee's 7× | That listing stops publishing and appears in the to-do list |
-| The platform rejects the push | `pushError` is shown and the job tries again |
-| Price after channel fees is below cost | Appears in the to-do list |
+| The platform rejects the push, or its answer is lost | Shown, and the job sends it again, even at the same price: the platform may have taken it. A price push and a stock push each keep their own error (`priceError`, `stockError`), so one failing never hides the other. |
+| Price after channel fees is below cost | Appears in the to-do list: the planned price, and the one buyers still see while a new one is not published |
 
 Prices go out one listing per call, so a half-finished update cannot break the 7× limit.
 

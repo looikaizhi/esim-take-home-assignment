@@ -1,4 +1,5 @@
 import { changeInPercent, listingPrices, type ListingWithProducts, type OptionPrice } from '../pricing/listing-prices.js';
+import { pushErrorOf } from '../pricing/price-publisher.js';
 import type { Config } from '../shared/config.js';
 import { Decimal } from '../shared/money.js';
 import type { ListingDetail, ListingSummary, OptionDetail, PriceChange } from './api.js';
@@ -18,7 +19,7 @@ export function listingSummary(listing: ListingWithProducts, settings: Settings)
     highestMyr: published.length > 0 ? Decimal.max(...published).toFixed(2) : null,
     paused: problems.length > 0,
     needApproval: options.filter((option) => option.held).length,
-    pushErrors: options.filter((option) => option.variation.pushError).length,
+    pushErrors: options.filter((option) => pushErrorOf(option.variation)).length,
     belowCost: options.filter((option) => option.belowCost).length,
   };
 }
@@ -53,7 +54,7 @@ function optionDetail(option: OptionPrice, paused: boolean): OptionDetail {
     onSale: variation.product.active,
     state: stateOf(option, paused),
     needsApproval: held !== null,
-    pushError: variation.pushError,
+    pushError: pushErrorOf(variation),
     belowCost: option.belowCost,
   };
 }
@@ -61,7 +62,7 @@ function optionDetail(option: OptionPrice, paused: boolean): OptionDetail {
 function stateOf({ variation, held, priceMyr }: OptionPrice, paused: boolean): OptionDetail['state'] {
   if (paused) return 'paused';
   if (held) return 'needs-approval';
-  if (variation.pushError) return 'push-error';
+  if (pushErrorOf(variation)) return 'push-error';
   return variation.publishedPriceMyr?.eq(priceMyr) ? 'published' : 'to-publish';
 }
 

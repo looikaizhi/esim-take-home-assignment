@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductSync } from '../src/catalog/product-sync.js';
 import { PricePublishJob } from '../src/pricing/price-publish-job.js';
 import { PricePublisher } from '../src/pricing/price-publisher.js';
-import type { ListingDetail } from '../src/admin/api.js';
+import type { ListingDetail, TodoEntry } from '../src/admin/api.js';
 import { logIn } from './support/admin.js';
 import { PriceRefused, PricingAdmin } from '../src/pricing/pricing-admin.js';
 import { PricingIssues, type PricingIssue } from '../src/pricing/pricing-issues.js';
@@ -94,11 +94,21 @@ describe('prices', () => {
     });
 
     await app.publish();
-    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ publishedPriceMyr: null, pushError: 'Price: Rate limited' });
+    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ publishedPriceMyr: null, priceError: 'Rate limited' });
     await app.publish();
 
-    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ pushError: null });
+    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ priceError: null });
     expect(await published('SP1-CN-DAY-1GB-01D')).toEqual(['6.60']);
+  });
+
+  it('show a push that failed without a message by its name, so that it is never blank', async () => {
+    const app = await start();
+    vi.spyOn(app.shopee, 'pushPrices').mockRejectedValue(new TypeError());
+
+    await app.publish();
+
+    expect(await variation('SP1-CN-DAY-1GB-01D')).toMatchObject({ publishedPriceMyr: null, priceError: 'TypeError' });
+    expect((await app.issues()).find((i) => i.kind === 'push-error' && i.sku === 'SP1-CN-DAY-1GB-01D')?.detail).toBe('Price: TypeError');
   });
 
   it('follow a cost change of up to 20% by themselves, and wait for an admin beyond that', async () => {
@@ -253,6 +263,40 @@ describe('prices', () => {
       },
     ]);
   });
+
+  it('are flagged when the price buyers still see is below the cost, while a new one could not be published', async () => {
+    const app = await start();
+    await app.publish();
+    providerSells({ [shortTrip.oneGb3Days]: '4.00' }); // costs RM 16.00 now
+    await app.syncProducts();
+    const { id, listingId } = await variation('SP1-CN-DAY-1GB-03D');
+    const admin = await logIn(app.app);
+    const belowCost = async () =>
+      ((await admin.get('todo').expect(200)).body as TodoEntry[])
+        .filter((e) => e.title === 'A price is below cost after the fee' && e.detail.startsWith('SP1-CN-DAY-1GB-03D'))
+        .map((e) => e.detail);
+    vi.spyOn(app.shopee, 'pushPrices').mockRejectedValueOnce(new Error('Shopee is down'));
+
+    await admin.post(`variations/${id}/price`, { priceMyr: '24.00' }).expect(204);
+
+    // RM 24.00 leaves 19.68 after the fee; but buyers still pay RM 14.88, which leaves 12.20.
+    expect(await published('SP1-CN-DAY-1GB-03D')).toEqual(['14.88']);
+    expect(await belowCost()).toEqual(['SP1-CN-DAY-1GB-03D: on sale at RM 14.88: RM 12.20 after the fee, cost RM 16.00']);
+    const { body } = await admin.get(`listings/${listingId}`).expect(200);
+    expect((body as ListingDetail).options.find((o) => o.sku === 'SP1-CN-DAY-1GB-03D')).toMatchObject({ publishedMyr: '14.88', targetMyr: '24.00', belowCost: true });
+
+    // RM 18.00 would lose too: 14.76 after the fee.
+    vi.spyOn(app.shopee, 'pushPrices').mockRejectedValueOnce(new Error('Shopee is down'));
+    await admin.post(`variations/${id}/price`, { priceMyr: '18.00' }).expect(204);
+    expect(await belowCost()).toEqual([
+      'SP1-CN-DAY-1GB-03D: on sale at RM 14.88: RM 12.20 after the fee; to be RM 18.00: RM 14.76 after the fee, cost RM 16.00',
+    ]);
+
+    await app.publish();
+    expect(await published('SP1-CN-DAY-1GB-03D')).toEqual(['18.00']);
+    expect(await belowCost()).toEqual(['SP1-CN-DAY-1GB-03D: RM 14.76 after the fee, cost RM 16.00']);
+  });
+
 });
 
 describe('stock', () => {

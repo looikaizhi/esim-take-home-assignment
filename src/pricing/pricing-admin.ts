@@ -51,7 +51,7 @@ export class PricingAdmin {
     });
     const { listing } = variation;
     const published = await this.publisher.publishPrices(listing.id, approved);
-    const why = published.pushError ?? published.problems[0] ?? (published.changedSinceApproval.length > 0 ? 'it has changed again, look at it first' : null);
+    const why = published.priceError ?? published.problems[0] ?? (published.changedSinceApproval.length > 0 ? 'it has changed again, look at it first' : null);
     if (price === null && why) {
       // Left like this it would wait for approval, as if its cost had changed: it gets its old price
       // back, checked as any price set, unless another admin set one while this one waited its turn.
@@ -90,19 +90,19 @@ export class PricingAdmin {
     if (variations.length < approved.size) throw new PriceRefused('One of these prices is gone: look again');
     const refused: string[] = [];
     for (const listing of new Map(variations.map((v) => [v.listingId, v.listing])).values()) {
-      const { problems, pushError, changedSinceApproval } = await this.publisher.publishPrices(listing.id, approved);
+      const { problems, priceError, changedSinceApproval } = await this.publisher.publishPrices(listing.id, approved);
       refused.push(...changedSinceApproval.map((sku) => `The price of ${sku} has changed again: look at it first`));
       refused.push(...problems);
-      if (pushError) refused.push(`${listing.title} (${listing.shop.code}) is not published, approve it again: ${pushError}`);
+      if (priceError) refused.push(`${listing.title} (${listing.shop.code}) is not published, approve it again: ${priceError}`);
     }
     if (refused.length > 0) throw new PriceRefused(refused.join('; '));
   }
 
   /** Sends a listing's prices and stock again now, instead of waiting for the publish job. */
   async publish(listingId: string): Promise<void> {
-    const { problems, pushError } = await this.publisher.publishPrices(listingId);
+    const { problems, priceError } = await this.publisher.publishPrices(listingId);
     const stockError = await this.publisher.publishStock(listingId);
-    const why = [...problems, pushError, stockError].filter((reason) => reason !== null);
+    const why = [...problems, priceError, stockError].filter((reason) => reason !== null);
     if (why.length > 0) throw new PriceRefused(`Not published: ${why.join('; ')}`);
   }
 }

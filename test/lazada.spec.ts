@@ -923,14 +923,14 @@ describe('Lazada prices and stock', () => {
     const { id } = await variation();
 
     await app.admin.post(`variations/${id}/price`, { priceMyr: '16.00' }).expect(204); // refused: the product is gone
-    expect((await variation()).pushError).toMatch(/^Price: Lazada refused: 501/);
+    expect((await variation()).priceError).toMatch(/^Lazada refused: 501/);
     await publish(app);
 
     expect(skusOf('LZ1-CN-DAY-1GB-03D')).toEqual([
       ['LZ1-CN-DAY-1GB-03D', 16, null],
       ['LZ1-CN-DAY-1GB-04D', 17.28, null],
     ]);
-    expect((await variation()).pushError).toBeNull();
+    expect((await variation()).priceError).toBeNull();
   });
 
   it('say so when the seller has not created the product in Lazada', async () => {
@@ -938,7 +938,7 @@ describe('Lazada prices and stock', () => {
     for (const product of lazada.sellers.get(LZ1)!.products.values()) for (const sku of product.skus) sku.SellerSku = `OTHER-${sku.SellerSku}`;
     await publish(app);
 
-    const { pushError, listing } = await variation();
-    expect(pushError).toBe(`Price: Lazada has no product with the SKUs of listing ${listing.code}: create it in Seller Center`);
+    const { priceError, listing } = await variation();
+    expect(priceError).toBe(`Lazada has no product with the SKUs of listing ${listing.code}: create it in Seller Center`);
   });
 });

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { changeInPercent, listingData, listingPrices, type OptionPrice } from './listing-prices.js';
+import { pushErrorOf } from './price-publisher.js';
 
 export interface PricingIssue {
   kind: 'needs-approval' | 'paused' | 'push-error' | 'below-cost';
@@ -31,7 +32,7 @@ export class PricingIssues {
       if (problems.length > 0) issues.push({ kind: 'paused', ...at, sku: null, detail: problems.join('; '), options: options.map(option) });
 
       for (const price of options) {
-        const { variation, held, leftMyr, costMyr, belowCost } = price;
+        const { variation, held, priceMyr, leftMyr, onSaleLeftMyr, costMyr, belowCost } = price;
         const of = { ...at, sku: variation.sku, options: [option(price)] };
         if (held) {
           const published = variation.publishedPriceMyr!;
@@ -41,9 +42,14 @@ export class PricingIssues {
             detail: `RM ${published.toFixed(2)} → RM ${held.toFixed(2)} (${changeInPercent(published, held)})`,
           });
         }
-        if (variation.pushError) issues.push({ kind: 'push-error', ...of, detail: variation.pushError });
+        const pushError = pushErrorOf(variation);
+        if (pushError) issues.push({ kind: 'push-error', ...of, detail: pushError });
         if (belowCost) {
-          issues.push({ kind: 'below-cost', ...of, detail: `RM ${leftMyr.toFixed(2)} after the fee, cost RM ${costMyr.toFixed(2)}` });
+          // The price buyers see now, while it is not the planned one yet, and the planned one: whichever leaves too little.
+          const onSale = onSaleLeftMyr?.lt(costMyr) ? `on sale at RM ${variation.publishedPriceMyr!.toFixed(2)}: RM ${onSaleLeftMyr.toFixed(2)} after the fee` : null;
+          const planned = leftMyr.lt(costMyr) ? `${onSale ? `to be RM ${priceMyr.toFixed(2)}: ` : ''}RM ${leftMyr.toFixed(2)} after the fee` : null;
+          const losing = [onSale, planned];
+          issues.push({ kind: 'below-cost', ...of, detail: `${losing.filter((text) => text !== null).join('; ')}, cost RM ${costMyr.toFixed(2)}` });
         }
       }
     }
