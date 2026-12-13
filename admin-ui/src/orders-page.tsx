@@ -118,13 +118,18 @@ function inWords(cards: OrderSummary['cards']): string {
   return [...counts].map(([word, count]) => `${count} ${word}`).join(', ') || '–';
 }
 
-function OrderDrawer({ id, onChanged }: { id: string | undefined; onChanged: () => Promise<void> }) {
+export function OrderDrawer({ id, onChanged, close }: { id: string | undefined; onChanged: () => Promise<void>; close?: () => void }) {
   const { data: order, error, reload } = useLoad<OrderDetail>(id ? `orders/${id}` : null);
   const refresh = async () => {
     await Promise.all([reload(), onChanged()]);
   };
   return (
-    <Drawer open={id !== undefined} size="min(855px, 100vw)" title={order && `Order ${order.externalOrderId}`} onClose={() => go('orders')}>
+    <Drawer
+      open={id !== undefined}
+      size="min(855px, 100vw)"
+      title={order && `Order ${order.externalOrderId}`}
+      onClose={close ?? (() => go('orders'))}
+    >
       {error && <Alert type="error" title={error} showIcon />}
       {!order && !error && <Spin />}
       {order && <Order order={order} reload={refresh} />}

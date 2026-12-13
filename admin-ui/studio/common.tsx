@@ -1,11 +1,25 @@
 import type { useShopping } from './store/model.js';
 import { createContext, useContext, useRef, useEffect, useId, useState, type ReactNode } from 'react';
 import { ChevronDown, Copy, Check, X } from 'lucide-react';
-import type { State, Plan, Action } from '../../demo/studio/controller.js';
+import type { State, Plan, Action, Detail, Unit } from '../../demo/studio/controller.js';
 
 export type { State, Plan, Action };
 export type Card = State['cards'][number];
-export type Page = 'sim' | 'events' | 'shop' | 'product' | 'cart' | 'checkout' | 'history' | 'buyer' | 'orders' | 'listings';
+export type Page =
+  | 'hub'
+  | 'todo'
+  | 'refunds'
+  | 'report'
+  | 'sim'
+  | 'events'
+  | 'shop'
+  | 'product'
+  | 'cart'
+  | 'checkout'
+  | 'history'
+  | 'buyer'
+  | 'orders'
+  | 'listings';
 export interface Studio {
   state: State;
   shopping: ReturnType<typeof useShopping>;
@@ -20,7 +34,12 @@ export interface Studio {
   run: (action: Action) => Promise<boolean>;
   go: (page: Page) => void;
   page: Page;
+  inspecting: boolean;
   revision: number;
+  detail?: Detail;
+  refresh: () => Promise<void>;
+  inspect: (id: string) => void;
+  showDialog: (dialog: 'ask' | 'review' | 'credit' | 'settle', unit: Unit) => void;
 }
 export const Context = createContext<Studio | null>(null);
 export const useStudio = () => useContext(Context)!;

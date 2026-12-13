@@ -1,4 +1,4 @@
-:root {
+.demo-surface {
   --ink: #192832;
   --text: #364956;
   --mute: #5e7180;
@@ -23,6 +23,8 @@
   caret-color: var(--teal);
   scrollbar-color: #b8caca transparent;
 }
+body:has(dialog[open]) { overflow: hidden; }
+@scope (.demo-surface) {
 * {
   box-sizing: border-box;
 }
@@ -37,9 +39,7 @@ figure,
 pre {
   margin: 0;
 }
-body:has(dialog[open]) {
-  overflow: hidden;
-}
+
 button,
 input,
 select {
@@ -1660,11 +1660,6 @@ input[type='range'] {
   max-width: 1360px;
   margin: auto;
 }
-.offline {
-  font-weight: 550;
-  font-size: 12px;
-  color: #d4e7ea;
-}
 .rolebar {
   display: flex;
   gap: 4px;
@@ -1752,60 +1747,8 @@ main {
 .cols .shop {
   gap: 27px;
 }
-.option[aria-pressed='true'] {
-  background: #e8f7f4;
-  color: var(--deep);
-  border-color: #168779;
-}
-.tabs .btn {
-  flex: 1;
-}
-.option {
-  padding: 9px 16px;
-}
-.days {
-  gap: 8px;
-}
-.days .btn {
-  width: 46px;
-  padding: 7px;
-}
-.counter {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 13px;
-}
-.widebtn {
-  min-height: 44px;
-  font-size: 14px;
-}
-.channels {
-  gap: 9px;
-}
-.group {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr 0.6fr 18px;
-  gap: 16px;
-  width: 100%;
-  padding: 18px 22px;
-  align-items: center;
-}
-.group + .group,
 .unit + .unit {
   border-top: 1px solid var(--light);
-}
-.group:hover {
-  background: #f6fbfb;
-}
-.group .tag {
-  justify-self: end;
-}
-.group svg {
-  color: var(--mute);
-}
-.group > span {
-  min-width: 0;
 }
 .checks {
   display: grid;
@@ -1927,9 +1870,6 @@ main {
   .checks span {
     font-size: 11.5px;
   }
-  .group {
-    grid-template-columns: 1.7fr 0.9fr 1fr auto 18px;
-  }
   .bar {
     gap: 40px;
   }
@@ -1996,32 +1936,8 @@ main {
   .demo-tools span {
     display: none;
   }
-  .offline span {
-    display: none;
-  }
   .demo-inner {
     width: 92%;
-  }
-  .offline svg {
-    width: 18px;
-    height: 18px;
-  }
-  .group {
-    grid-template-columns: 1fr 1fr auto;
-    gap: 12px;
-    padding: 15px;
-  }
-  .group .country {
-    grid-column: 1/3;
-  }
-  .group .tag {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .group > svg {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
   }
   .setup {
     padding: 17px;
@@ -2052,9 +1968,6 @@ main {
     display: flex;
     justify-content: space-between;
     min-height: 48px;
-  }
-  .offline {
-    display: none;
   }
   .demo-tools {
     gap: 1px;
@@ -2145,35 +2058,14 @@ main {
   .cols .shop {
     gap: 20px;
   }
-  .option {
-    padding: 8px 12px;
-  }
   .title > .row {
     gap: 9px;
   }
   .title .select {
     max-width: 100%;
   }
-  .group .country .sub {
-    font-size: 11px;
-  }
-  .group {
-    font-size: 12px;
-    gap: 8px 6px;
-    grid-template-columns: 1fr auto auto;
-  }
-  .group .sub {
-    font-size: 11px;
-  }
   .body .id {
     font-size: 11px;
-  }
-  .group .tag {
-    font-size: 11px;
-    grid-column: 2/4;
-  }
-  .group .country {
-    grid-column: 1;
   }
   .unit .tag {
     font-size: 11px;
@@ -2181,14 +2073,8 @@ main {
   .detail .hist {
     font-size: 12px;
   }
-  .group .country b {
-    font-size: 13px;
-  }
   .detail .unit .copy {
     width: auto;
-  }
-  .group span:nth-child(3) {
-    text-align: right;
   }
   .unit .link {
     font-size: 11px;
@@ -2201,22 +2087,6 @@ main {
   }
 }
 @media (max-width: 455px) {
-  .group {
-    grid-template-columns: 1fr auto;
-  }
-  .group .country {
-    grid-column: 1/3;
-    padding-right: 58px;
-  }
-  .group .tag {
-    grid-column: 2;
-  }
-  .group > svg {
-    display: none;
-  }
-  .group span:nth-child(3) {
-    grid-column: 2;
-  }
   .rolebar button {
     padding: 7px;
   }
@@ -2236,12 +2106,6 @@ main {
     font-size: 20px;
   }
   .title .minor {
-    font-size: 11px;
-  }
-  .group .country {
-    padding-right: 54px;
-  }
-  .group span:nth-child(3) {
     font-size: 11px;
   }
   .foot {
@@ -2276,35 +2140,6 @@ main {
   overflow-wrap: anywhere;
 }
 @media (max-width: 555px) {
-  .group {
-    grid-template-columns: 1fr auto;
-    position: relative;
-    gap: 12px;
-  }
-  .group .country {
-    grid-column: 1/3;
-    grid-row: 1;
-    padding-right: 60px;
-  }
-  .group .tag {
-    grid-column: auto;
-    grid-row: auto;
-    position: absolute;
-    right: 14px;
-    top: 15px;
-  }
-  .group > svg {
-    display: none;
-  }
-  .group span:nth-child(3) {
-    text-align: right;
-  }
-  .group .country b {
-    font-size: 13.5px;
-  }
-  .group .country .sub {
-    font-size: 11.5px;
-  }
   .result .grow span {
     overflow-wrap: anywhere;
   }
@@ -2404,9 +2239,6 @@ header .navitem {
   .demo-inner .demo-tools button {
     padding-inline: 3px;
   }
-  .group {
-    position: relative;
-  }
   .select select {
     max-width: 100%;
   }
@@ -2430,4 +2262,6 @@ header .navitem {
   .rolebar button {
     font-size: 11px;
   }
+}
+
 }

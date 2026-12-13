@@ -201,7 +201,14 @@ export function Cart({ checkout }: { checkout: boolean }) {
               </section>
             )}
           </div>
-          <aside className="bill order-box">
+          <form
+            id="place-order"
+            className="bill order-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid && n && selected.length <= 100) void next();
+            }}
+          >
             <h2>Order summary</h2>
             <dl>
               <Field name={'Subtotal (' + n + ')'}>{rm(total(selected))}</Field>
@@ -214,7 +221,7 @@ export function Cart({ checkout }: { checkout: boolean }) {
             <button
               className={'pay-now ' + (checkout ? 'submit-order' : '')}
               disabled={!valid || n === 0 || selected.length > 100}
-              onClick={() => void next()}
+              type="submit"
             >
               {checkout ? (web ? 'Simulate payment' : 'Place Order') : 'Checkout (' + n + ')'}
             </button>
@@ -227,7 +234,7 @@ export function Cart({ checkout }: { checkout: boolean }) {
                     ? 'Simulated payment only. No money will be charged.'
                     : 'Prices are in Malaysian ringgit.'}
             </p>
-          </aside>
+          </form>
         </div>
       )}
     </>

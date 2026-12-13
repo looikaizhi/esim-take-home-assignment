@@ -32,7 +32,7 @@ function Session() {
   }, []);
   if (loggedIn === undefined) return <Spin fullscreen />;
   if (!loggedIn) return <LoginPage onLoggedIn={() => setLoggedIn(true)} />;
-  return <Pages onLogOut={() => void post('session/end').finally(() => setLoggedIn(false))} />;
+  return <AdminPages onLogOut={() => void post('session/end').finally(() => setLoggedIn(false))} />;
 }
 
 const navigation = [
@@ -43,7 +43,7 @@ const navigation = [
   ['report', 'Report', ChartColumn],
 ] as const;
 
-function Pages({ onLogOut }: { onLogOut: () => void }) {
+export function AdminPages({ onLogOut, orderView }: { onLogOut?: () => void; orderView?: React.ReactNode }) {
   const [page, id] = useRoute();
   const todo = useLoad<TodoEntry[]>('todo', 30);
   useEffect(() => void todo.reload(), [page, id, todo.reload]);
@@ -53,7 +53,7 @@ function Pages({ onLogOut }: { onLogOut: () => void }) {
   }, [page]);
   const pages: Record<string, React.ReactNode> = {
     todo: <TodoPage todo={todo} />,
-    orders: <OrdersPage id={id} />,
+    orders: orderView ?? <OrdersPage id={id} />,
     refunds: <RefundsPage id={id} />,
     listings: <ListingsPage id={id} />,
     report: <ReportPage />,
@@ -72,10 +72,12 @@ function Pages({ onLogOut }: { onLogOut: () => void }) {
               </a>
             ))}
           </nav>
-          <button className="logout" onClick={onLogOut} aria-label="Log out">
-            <LogOut size={17} />
-            <span>Log out</span>
-          </button>
+          {onLogOut && (
+            <button className="logout" onClick={onLogOut} aria-label="Log out">
+              <LogOut size={17} />
+              <span>Log out</span>
+            </button>
+          )}
         </div>
       </header>
       <main className="page">

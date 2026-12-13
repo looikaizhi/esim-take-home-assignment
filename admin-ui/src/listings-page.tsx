@@ -1,14 +1,18 @@
 import { Alert, App, Button, Input, Drawer, Flex, Popconfirm, Segmented, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { groupingRules } from '../../src/catalog/grouping-rules.js';
 import { Search } from 'lucide-react';
 import { DataTable, rowLink } from './data-table.js';
 import { Count, Heading } from './ui.js';
-import { useState } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { ListingDetail, ListingSummary, OptionDetail, PriceChange, ShopOption } from '../../src/admin/api.js';
 import { ActionButton, useAct } from './act.js';
 import { post, useLoad } from './client.js';
 import { PriceDialog } from './dialogs.js';
 import { ChannelLabel, ringgit, ShopTag } from './format.js';
 import { go } from './route.js';
+
+/** An embedding app can link an option to the corresponding shop. */
+export const ListingAction = createContext<((sku: string) => ReactNode) | null>(null);
 
 export function ListingsPage({ id }: { id: string | undefined }) {
   const [tab, setTab] = useState('listings');
@@ -66,6 +70,8 @@ interface ListingsProps {
 }
 
 function Listings({ shops, shop, onShop, listings, loading, error }: ListingsProps) {
+  const channel = shops?.find((s) => s.code === shop)?.channel;
+  const limits = channel && groupingRules[channel];
   const [onlyTrouble, setOnlyTrouble] = useState(false);
   const [query, setQuery] = useState('');
   const rows =
@@ -104,6 +110,13 @@ function Listings({ shops, shop, onShop, listings, loading, error }: ListingsPro
         </div>
       </div>
       {error && <Alert type="error" title={error} showIcon />}
+      {limits && listings && (
+        <Typography.Text type="secondary">
+          {rows.length} listings · {rows.reduce((sum, row) => sum + row.optionCount, 0)} options ·{' '}
+          {limits.maxOptions ? 'Up to ' + limits.maxOptions + ' options per listing' : 'No option limit'}
+          {limits.maxPriceRatio && ' · Maximum price ratio ' + limits.maxPriceRatio + '×'}
+        </Typography.Text>
+      )}
       <DataTable<ListingSummary>
         onRow={(listing) => rowLink(() => go('listings', listing.id))}
         rowKey="id"
@@ -171,16 +184,21 @@ function ListingDrawer({ id, onChanged }: { id: string | undefined; onChanged: (
 }
 
 function Listing({ listing, reload }: { listing: ListingDetail; reload: () => Promise<void> }) {
+  const extra = useContext(ListingAction);
   const { modal } = App.useApp();
   const [setting, setSetting] = useState<OptionDetail>();
   const act = useAct(reload);
+  const prices = listing.options.map((v) => Number(v.publishedMyr)).filter((price) => price > 0);
   const failed = listing.options.find((option) => option.pushError);
   const waiting = listing.options.filter((option) => option.needsApproval);
   return (
     <Flex vertical gap={16}>
       <div className="spread">
         <ShopTag shop={listing} />
-        <span className="muted">{listing.options.length} options</span>
+        <span className="muted">
+          {listing.options.length} options
+          {prices.length > 1 && ' · Published price ratio ' + (Math.max(...prices) / Math.min(...prices)).toFixed(2) + '×'}
+        </span>
       </div>
       {listing.problem && (
         <Alert
@@ -240,6 +258,7 @@ function Listing({ listing, reload }: { listing: ListingDetail; reload: () => Pr
               <>
                 <div>{`${option.data}, ${option.days} ${option.days === 1 ? 'day' : 'days'}`}</div>
                 <Typography.Text type="secondary">{option.sku}</Typography.Text>
+                {extra?.(option.sku)}
               </>
             ),
           },

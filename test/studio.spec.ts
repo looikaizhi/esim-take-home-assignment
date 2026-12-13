@@ -192,3 +192,37 @@ for (const shop of ['WEB', 'SP1', 'SP2', 'LZ1'] as const) {
     expect(done.calls).toBe(3);
   });
 }
+
+for (const shop of ['SP1', 'SP2', 'LZ1'] as const) {
+  it(shop + ' settles one current order via the platform and keeps its three costs', async () => {
+    const { act, detail, client } = await start();
+    const checkout = await act({
+      type: 'checkout',
+      shop,
+      request: randomUUID(),
+      lines: [{ sku: shop + '-CN-DAY-1GB-03D', qty: 3, price: '14.88' }],
+    });
+    const order = checkout.order;
+    const before = await detail(order);
+    expect(before.profit?.estimated).toBe(true);
+    const settle = { type: 'settle' as const, order, fee: '7.54' };
+    await client
+      .post(path + '/action')
+      .send({ ...settle, fee: '44.65' })
+      .expect(409);
+    await act(settle);
+    const after = await detail(order);
+    expect(after.profit).toMatchObject({ estimated: false, profitMyr: '7.34' });
+    expect(after.costs).toBe(3);
+    expect(after.calls).toBe(3);
+    await client
+      .post(path + '/action')
+      .send(settle)
+      .expect(409);
+    await act({ type: 'reset' });
+    await client
+      .post(path + '/action')
+      .send(settle)
+      .expect(404);
+  });
+}

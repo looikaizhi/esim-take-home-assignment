@@ -143,6 +143,32 @@ export class Markets {
     await this.app.get(MarketplaceOrders).sync(this.shops.get(code)!, sn);
     return key;
   }
+  /** Publish the simulated payout through the same platform APIs as a scheduled settlement. */
+  async settle(code: Market, sn: string, kept: Decimal, fee: Decimal) {
+    const id = shopIds[code];
+    const now = Date.now();
+    if (typeof id === 'number') {
+      this.shopee.updateOrder(id, sn, Math.floor(now / 1000), { order_status: 'COMPLETED' });
+      this.shopee.setEscrow(id, sn, kept.minus(fee).toNumber());
+    } else {
+      this.lazada.updateItems(id, sn, now, 'delivered');
+      for (const [label, value] of [
+        ['Item Price Credit', kept],
+        ['Commission', fee.neg()],
+      ] as const) {
+        this.lazada.putTransaction(id, sn, {
+          transaction_number: sn + '-' + label,
+          amount: value.toFixed(2),
+          fee_name: label,
+          transaction_type: label,
+          paid_status: 'Paid',
+          transaction_date: new Date(now + 8 * 3600000).toISOString().slice(0, 10),
+        });
+      }
+    }
+    await this.app.get(MarketplaceOrders).sync(this.shops.get(code)!, sn);
+  }
+
   async close() {
     await Promise.all([this.shopee.close(), this.lazada.close()]);
   }

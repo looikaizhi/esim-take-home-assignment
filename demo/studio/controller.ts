@@ -16,6 +16,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AdminGuard } from '../../src/admin/admin.guard.js';
 import { RefusedFilter } from '../../src/admin/refused.filter.js';
+import { SettlementJob } from '../../src/finance/settlement-job.js';
+import { keptFromBuyer, keptData } from '../../src/refunds/paid-per-card.js';
 import { profitData, profitOf } from '../../src/finance/order-profit.js';
 import { DeliveryJob } from '../../src/fulfilment/delivery-job.js';
 import { ProviderEventsJob } from '../../src/fulfilment/provider-events-job.js';
@@ -49,6 +51,7 @@ const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reset') }),
   z.object({ type: z.literal('queue'), rules: z.array(rule).max(50) }),
   checkout,
+  z.object({ type: z.literal('settle'), order: z.string(), fee: amount }),
   z.object({ type: z.literal('pay'), sku: z.string(), qty: z.int().min(1).max(10), request: z.uuid(), price: amount }),
   z.object({ type: z.literal('replay'), order: z.string() }),
   phone,
@@ -67,7 +70,11 @@ export type Action = z.input<typeof action>;
 @UseGuards(AdminGuard)
 @UseFilters(RefusedFilter)
 export class StudioController {
-  private readonly orders = new Map<string, { shop: Market | 'WEB'; body: PaidOrder; page: string; submissions: number }>();
+  private runId = randomUUID();
+  private readonly orders = new Map<
+    string,
+    { shop: Market | 'WEB'; body: PaidOrder; internal: string; page: string; submissions: number }
+  >();
   private busy = false;
   constructor(
     private db: Database,
@@ -109,7 +116,8 @@ export class StudioController {
 
   @Get('state')
   async state() {
-    const orders = [...this.orders.values()].reverse().map(({ shop, body }) => ({
+    const orders = [...this.orders.values()].reverse().map(({ shop, body, internal }) => ({
+      internal,
       shop,
       id: body.orderId,
       sku: body.items[0]!.sku,
@@ -120,6 +128,7 @@ export class StudioController {
     }));
     const { queue, cards, events } = this.sim;
     return {
+      runId: this.runId,
       orders,
       queue,
       cards,
@@ -214,6 +223,8 @@ export class StudioController {
       items: saved.body.items,
       page: saved.page,
       submissions: saved.submissions,
+      settled: !!order.settledAt,
+      kept: keptFromBuyer(order).toFixed(2),
       cards,
       calls,
       receipts,
@@ -235,7 +246,11 @@ export class StudioController {
       if (!response.ok) throw new ConflictException('Website order failed (HTTP ' + response.status + ').');
       page = ((await response.json()) as { orderPage: string }).orderPage;
     } else await this.markets.place(shop, body);
-    this.orders.set(body.orderId, { shop, body, page, submissions: 1 + (this.orders.get(body.orderId)?.submissions ?? 0) });
+    const { id: internal } = await this.db.order.findFirstOrThrow({
+      where: { externalOrderId: body.orderId, shop: { code: shop } },
+      select: { id: true },
+    });
+    this.orders.set(body.orderId, { shop, body, page, internal, submissions: 1 + (this.orders.get(body.orderId)?.submissions ?? 0) });
     return body.orderId;
   }
 
@@ -275,6 +290,7 @@ export class StudioController {
   private async apply(input: Action) {
     switch (input.type) {
       case 'reset':
+        this.runId = randomUUID();
         this.orders.clear();
         this.sim.reset();
         return;
@@ -285,6 +301,19 @@ export class StudioController {
         return this.pay({ type: 'checkout', shop: 'WEB', request: input.request, lines: [input] });
       case 'checkout':
         return this.pay(input);
+      case 'settle': {
+        const saved = this.orders.get(input.order);
+        if (!saved || saved.shop === 'WEB') throw new NotFoundException();
+        const order = await this.db.order.findUniqueOrThrow({ where: { id: saved.internal }, include: keptData });
+        const kept = keptFromBuyer(order),
+          fee = new Decimal(input.fee);
+        if (fee.gt(kept)) throw new ConflictException('Fee exceeds the amount kept after refunds.');
+        if (order.settledAt || order.items.some((i) => i.units.some((u) => !u.deliveredAt)))
+          throw new ConflictException('Only delivered, unsettled marketplace orders can be settled.');
+        await this.markets.settle(saved.shop, input.order, kept, fee);
+        await this.service(SettlementJob).readOrder(order.id);
+        return;
+      }
       case 'replay': {
         const order = this.orders.get(input.order);
         if (!order) throw new NotFoundException();
@@ -380,7 +409,7 @@ export class StudioController {
     try {
       const order = await this.apply(input);
       let focus = order;
-      if (input.type !== 'queue' && input.type !== 'reset') {
+      if (input.type !== 'queue' && input.type !== 'reset' && input.type !== 'settle') {
         const units: string[] = [];
         if (order) {
           const rows = await this.db.esimUnit.findMany({

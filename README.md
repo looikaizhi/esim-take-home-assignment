@@ -6,7 +6,7 @@ Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The desi
 
 ## Start
 
-For a browser walkthrough of the provider simulator, storefront and admin, see [Interactive demo](docs/interactive-demo.md). Run `npm run showcase` after installing dependencies, configuring `.env` and starting PostgreSQL. It uses a separate local database.
+For a guided browser walkthrough, run `npm run showcase` after installing dependencies, configuring `.env` and starting PostgreSQL. Open [Demo Hub](http://127.0.0.1:3150/studio/) and select **Start full demo**. The storefront, admin and provider use a separate local database. See [Interactive demo](docs/interactive-demo.md) for the five individual scenarios and direct links.
 
 You need [Node.js](https://nodejs.org) 22.12+ or 24+, and [Docker](https://www.docker.com), running.
 

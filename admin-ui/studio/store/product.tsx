@@ -234,15 +234,22 @@ export function Product({ listing: l }: { listing: Listing }) {
             <span>per eSIM</span>
           </div>
           <Specs l={l} />
-          <div className="buybar">
-            <button className="buy-add" onClick={() => start(false)}>
+          <form
+            id="buy-plan"
+            className="buybar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              start(true);
+            }}
+          >
+            <button type="button" className="buy-add" onClick={() => start(false)}>
               <ShoppingCart size={18} />
               Add to Cart
             </button>
-            <button className="buy-direct" onClick={() => start(true)}>
+            <button className="buy-direct" type="submit">
               {web ? 'Continue to checkout' : 'Buy Now'}
             </button>
-          </div>
+          </form>
           <div className="detail-meta">
             <span>SKU</span>
             <CopyText text={v.sku} />

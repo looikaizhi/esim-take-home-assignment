@@ -1,13 +1,13 @@
+import { OrderDrawer } from '../src/orders-page.js';
 import { QRCode } from 'antd';
 import { shops, cents, rm } from './store/model.js';
-import { ArrowLeft, MessageCircle, QrCode, ArrowUpRight, CircleCheck, Repeat2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, ArrowLeft, MessageCircle, QrCode, ArrowUpRight, CircleCheck, Repeat2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Detail, Unit } from '../../demo/studio/controller.js';
 import type { OrderPage, ShownCard } from '../../src/channels/website/order-page-api.js';
 import type { ReviewedCard } from '../../src/refunds/refunds.js';
 import { get } from '../src/client.js';
 import {
-  Choice,
   CopyText,
   Country,
   Field,
@@ -22,8 +22,8 @@ import {
 } from './common.js';
 import { Traces } from './provider.js';
 
-type Dialog = 'receipts' | 'audit' | 'ask' | 'review' | 'credit';
-function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void; u: Unit; o: Detail; p?: Plan }) {
+type Dialog = 'settle' | 'receipts' | 'audit' | 'ask' | 'review' | 'credit';
+export function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void; u: Unit; o: Detail; p?: Plan }) {
   const { run } = useStudio(),
     [amount, set] = useState(''),
     [review, load] = useState<ReviewedCard>(),
@@ -73,6 +73,7 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
       </Panel>
     );
   }
+  if (dialog === 'settle') return <Settlement o={o} close={close} />;
   const credit = dialog === 'credit',
     ask = dialog === 'ask';
   return (
@@ -121,7 +122,7 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
             <MoneyInput
               title={credit ? 'Credit received (USD)' : 'Buyer refund (MYR)'}
               value={amount}
-              max={Number(credit ? p?.usd ?? Infinity : u.unit)}
+              max={Number(credit ? (p?.usd ?? Infinity) : u.unit)}
               change={set}
             />
           ) : (
@@ -143,6 +144,34 @@ function Details({ dialog, close, u, o, p }: { dialog: Dialog; close: () => void
           </div>
         </form>
       )}
+    </Panel>
+  );
+}
+
+function Settlement({ o, close }: { o: Detail; close: () => void }) {
+  const { run } = useStudio();
+  const estimate = o.profit?.estimates.find((e) => e.cardId === null)?.amountMyr ?? o.kept;
+  const [amount, set] = useState((Math.max(0, cents(o.kept) - cents(estimate) - 50) / 100).toFixed(2));
+  return (
+    <Panel title="Confirm marketplace fee" close={close}>
+      <p>
+        {short(o.id)} · {shops[o.shop].title}
+      </p>
+      <dl>
+        <Field name="After refunds">RM {o.kept}</Field>
+        <Field name="Estimated payout">RM {estimate}</Field>
+      </dl>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await run({ type: 'settle', order: o.id, fee: amount })) close();
+        }}
+      >
+        <MoneyInput title="Final fee (MYR)" value={amount} change={set} max={Number(o.kept)} />
+        <p className="note">The local marketplace will publish this payout. Admin will read the settlement and update profit.</p>
+        <button className="btn primary">Confirm settlement</button>
+      </form>
     </Panel>
   );
 }
@@ -246,6 +275,8 @@ function CardRow({ u, buyer, shown, show }: { u: Unit; buyer: boolean; shown?: C
   );
 }
 function Profit({ o }: { o: Detail }) {
+  const { showDialog, refresh, go } = useStudio();
+  const [ledger, showLedger] = useState(false);
   const profit = o.profit;
   if (!profit) return null;
   const sums = new Map<string, number>();
@@ -269,17 +300,28 @@ function Profit({ o }: { o: Detail }) {
       <p className="small">
         {shops[o.shop].title} · Credits use the original purchase exchange rate. Enter the amount returned by the provider separately.
       </p>
-      <a className="link" href={'/admin/#/orders/' + o.internal} target="_blank" rel="noreferrer">
-        Full order ledger <ArrowUpRight size={14} />
-      </a>
+      {o.shop !== 'WEB' && !o.settled && o.cards[0] && o.cards.every((u) => u.delivery) && (
+        <button className="btn" onClick={() => showDialog('settle', o.cards[0]!)}>
+          Enter final fee
+        </button>
+      )}
+      <div className="spread">
+        <button className="link" onClick={() => showLedger(true)}>
+          View ledger <ArrowRight size={14} />
+        </button>
+        <button className="link" onClick={() => go('report')}>
+          View report <ArrowRight size={14} />
+        </button>
+      </div>
+      {ledger && <OrderDrawer id={o.internal} close={() => showLedger(false)} onChanged={refresh} />}
     </section>
   );
 }
 
 export function Orders() {
-  const { state, plans, page, order, select, revision, go, run, shopping } = useStudio(),
+  const { detail: o, plans, page, order, revision, go, run, shopping } = useStudio(),
     buyer = page === 'buyer';
-  const [view, set] = useState<{ detail: Detail; buyer?: Code[] }>(),
+  const [view, set] = useState<Code[]>(),
     [error, fail] = useState('');
   const [panel, open] = useState<{ dialog: Dialog; unit: Unit }>();
   useEffect(() => {
@@ -287,9 +329,9 @@ export function Orders() {
     fail('');
     set(undefined);
     open(undefined);
-    if (!order) return;
+    if (!buyer || !o || o.id !== order) return;
+    const detail = o;
     async function load() {
-      const detail = await get<Detail>('studio/orders/' + order);
       let data: Code[] | undefined;
       if (buyer && !detail.page) data = await get<Code[]>('studio/orders/' + order + '/chat');
       else if (buyer) {
@@ -297,7 +339,7 @@ export function Orders() {
         if (!res.ok) throw Error('Buyer order is unavailable.');
         data = ((await res.json()) as OrderPage).cards;
       }
-      if (valid) set({ detail, buyer: data });
+      if (valid) set(data);
     }
     void load().catch((e) => {
       if (valid) fail(e.message);
@@ -305,7 +347,7 @@ export function Orders() {
     return () => {
       valid = false;
     };
-  }, [order, revision, buyer]);
+  }, [order, revision, buyer, o]);
   if (!order)
     return (
       <section className="surface empty">
@@ -316,8 +358,8 @@ export function Orders() {
       </section>
     );
   if (error) return <p role="alert">{error}</p>;
-  const o = view?.detail;
-  if (!o || o.id !== order) return <p>Loading order…</p>;
+
+  if (!o || o.id !== order || (buyer && !view)) return <p>Loading order…</p>;
   const forSku = (sku: string) => plans.find((p) => p.variations.some((v) => v.sku === sku));
   const store = shops[o.shop],
     web = o.shop === 'WEB';
@@ -327,7 +369,7 @@ export function Orders() {
     returned = o.cards.filter((u) => u.refund?.status === 'APPROVED').length,
     pending = o.cards.filter((u) => u.refund?.status === 'REQUESTED').length;
   const ok = issued === n && delivered === n && o.costs === n;
-  const available = view?.buyer?.filter((c) => c.status === 'ready').length;
+  const available = view?.filter((c) => c.status === 'ready').length;
   return (
     <>
       {buyer ? (
@@ -340,16 +382,14 @@ export function Orders() {
         </div>
       ) : (
         <div className="title spread wrap">
-          <h1>Orders</h1>
+          <div>
+            <button className="row hubback" onClick={() => go('orders')}>
+              <ArrowLeft size={14} />
+              All orders
+            </button>
+            <h1>Order details</h1>
+          </div>
           <div className="row wrap">
-            <Choice
-              title="Order"
-              value={order}
-              items={Object.fromEntries(
-                state.orders.map((x) => [x.id, short(x.id) + ' · ' + (destinations[forSku(x.sku)?.country ?? ''] ?? x.sku)]),
-              )}
-              onPick={select}
-            />
             <button className="btn" onClick={() => void run({ type: 'replay', order })}>
               <Repeat2 size={16} />
               Replay order
@@ -452,7 +492,7 @@ export function Orders() {
                 key={u.id}
                 u={u}
                 buyer={buyer}
-                shown={view?.buyer?.find((c) => c.id === u.id)}
+                shown={view?.find((c) => c.id === u.id)}
                 show={(dialog) => open({ dialog, unit: u })}
               />
             ))}
