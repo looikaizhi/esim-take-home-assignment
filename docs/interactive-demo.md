@@ -66,6 +66,6 @@ Marketplace checkouts send signed order notifications to the real channel handle
 - Open a provider card's details and use **Send webhook**. An exact repeated issuance body is deduplicated by its hash. A fresh timestamp produces a new event for the existing purchase. Compare **View receipts**, cost entries and delivered units. A processed receipt means the handler finished, even when an older event changed nothing.
 - For **Missing webhook** or **Timeout, then 4010**, use **Run scheduled step** on the affected card. This advances its next scheduled lookup or retry without a long wait. The client timeout itself still takes about ten seconds.
 - A refused purchase may need **Retry purchase**, while a temporary failure can schedule another attempt. A new queue rule can affect the next attempt.
-- The interactive command runs the relevant jobs after actions. It does not start the regular background loop. Marketplace profit stays estimated until the platform settlement arrives. The [scripted demo](../README.md#the-demo) is also available without a browser.
+- The interactive command runs the relevant jobs after actions. It does not start the regular background loop. Marketplace profit stays estimated until the platform settlement arrives. The [scripted demo](trying-it-by-hand.md#the-demo) is also available without a browser.
 
 Run `npm test -- test/studio.spec.ts` with a dedicated test database to verify the interactive flow. The test harness clears that test database between cases.

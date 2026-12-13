@@ -1,8 +1,8 @@
 # eSIM product and order system
 
-Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. The design is in [docs/design.md](docs/design.md).
+Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. It groups them into listings for each shop, prices and publishes them, buys an eSIM from the provider for every unit paid for, delivers it, and follows refunds and profit. The design is in [docs/design.md](docs/design.md).
 
-[Start](#start) · [The provider](#the-provider) · [Shopee](#shopee) · [Lazada](#lazada) · [The admin pages](#the-admin-pages) · [The demo](#the-demo) · [Refunds and profit](#refunds-and-profit) · [The report](#the-report-and-why-this-one) · [Test](#test) · [Listing grouping](#listing-grouping) · [Database](#database) · [Tools](#tools-and-why) · [Assumptions](#assumptions) · [Next](#with-more-time)
+[Start](#start) · [Listing grouping](#listing-grouping) · [Database](#database) · [How it works](#how-it-works) · [Refunds and profit](#refunds-and-profit) · [Test](#test) · [Tools](#tools-and-why) · [Assumptions](#assumptions) · [Next](#with-more-time) · [More documents](#where-things-are)
 
 ## Start
 
@@ -35,274 +35,11 @@ curl -X POST http://localhost:3100/website/orders -H "x-api-key: local-website-k
        "items":[{"itemId":"1","sku":"WEB-CN-DAY-1GB-03D","quantity":1,"unitPriceMyr":"14.88"}]}'
 ```
 
-Opened in a browser, that address is the buyer's order page: each eSIM with its QR code and activation code once it is ready, and a way to ask for a refund or take one back. The token in it is the only key to the order, so the page is never cached, indexed or passed on as a referrer; a wrong token gets the same page, which says the order cannot be found. Only a caller that asks for JSON (`Accept: application/json`) gets the order from the same address: a link preview gets the page.
-
-The system buys each eSIM from the provider at `PROVIDER_BASE_URL`, which by default is the fake provider: a small process in [fake-server/](fake-server/) that imitates [the provider's API](docs/provider-api.md), because there is no real account to try it with. It sells, then sends its webhook a second later to `POST /webhooks/provider`, signed with `PROVIDER_SECRET`; the order page then shows the QR code. Its signature code is its own, not the system's. Tests also make it misbehave: answer late, notify before answering, refuse a retried key with 4010, fail and then succeed, notify three times, or never notify.
-
-Shopee and Lazada orders arrive by push and by a poll every 10 minutes. Pushes make an order fast, and polling makes sure none is missed: no push is guaranteed, Lazada gives up after 12 retries, and both platforms stop pushing for a shop whose authorization has ended. Either way the order is read afresh, so a late or repeated push cannot apply old data, and it is bought once paid. Each card is sent in the platform chat as soon as it is issued, and the order is marked shipped once nothing is left to send. Both run through their real clients, below.
-
-Prices are the provider's cost × `PRICE_MARKUP` × `USD_TO_MYR` unless an admin sets one, and are published one listing at a time. A cost change that moves a price by more than 20% waits for an admin, a listing whose prices would break Shopee's 7× stops publishing, and a price that falls below cost after the channel's fee (`FEE_RATE_*`) is flagged, the one buyers still see as well as a new one not published yet. A push that fails, or whose answer is lost, is sent again; prices and stock keep their failures apart. A product the provider stops selling goes out of stock everywhere, its listing kept. The product list is read once a day, every page before anything changes; a list that repeats a product changes nothing.
-
-Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after the order was placed; their region, and whether they bought from the shop before, stay. Logs carry ids only.
+Opened in a browser, that address is the buyer's order page. [Trying it by hand](docs/trying-it-by-hand.md) shows it, the admin pages at `http://localhost:3100/admin`, and how to make the fake platforms order, refund and pay, and the fake provider misbehave.
 
 `npm run seed` can be run again at any time. It adds what is missing and leaves everything else as it is, and it rewrites [docs/listing-grouping.md](docs/listing-grouping.md).
 
 PostgreSQL uses port 5433. If that is taken, change it in `docker-compose.yml` and in both addresses in `.env`.
-
-### The provider
-
-The client uses five of the provider's twelve endpoints, and all three of its webhooks:
-
-| Endpoint | Used for |
-|---|---|
-| `oauth/token` | A token, kept in memory and fetched again when a call answers `2003` or `2004` |
-| `products/list` | The daily read of the catalogue, every page |
-| `order/create` | Buying one eSIM, with an idempotency key saved before the call and sent again after an unknown answer |
-| `order/orders` | Looking up a purchase whose answer never came, and checking refunded cards once a day |
-| `order/terminate` | Ending a refunded card that is in use |
-| Webhooks 1, 4, 5 | The purchase's result; the eSIM installed; the plan in use, used up or ended |
-
-The rest are not needed:
-
-| Endpoint | Why not |
-|---|---|
-| `oauth/refreshToken` | Fetching a new token does the same, with one code path. |
-| `products/detail` | `products/list` gives every field, and the catalogue is read whole. |
-| `card` | Whether a card can be ended is learnt from `order/terminate` itself (`6001`), when it matters. |
-| `order/list` | Every purchase is looked up by our own number, with `order/orders`. |
-| `order/usage`, `iccid/profile` | Whether an eSIM was installed or used comes from webhooks 4 and 5 and `order/orders`. How much data it used does not decide a refund: the admin enters the amount. |
-| `account/balance` | Useful for a warning before the balance runs out; left for later. |
-
-**Signatures with arrays.** The provider's document flattens nested objects with dot paths and leaves arrays open. The system uses each element's index as one more key (`data.data.0.iccid`): it extends the dot-path rule in the same spirit, and keeps every value under a distinct key, so two arrays with the same values in a different order sign differently.
-
-### Shopee
-
-The client is written from Shopee Open Platform v2's documents, read on open.shopee.com in December 2026. `SHOPEE_BASE_URL` points at the fake Shopee that `npm run fake-server` starts; with the real `https://partner.shopeemobile.com`, the App's partner id and key, and `PUBLIC_URL` set to where Shopee can reach the system, it is the same code.
-
-To connect a shop, open the to-do list in the admin pages, press **Authorize…** on the shop, and pick it at Shopee: the fake shows its two shops. Shopee sends the browser back with a code, which the system exchanges for the shop's tokens, and within a minute it publishes the shop's prices. In the fake, a buyer can then order (before the prices arrive, the fake sells at RM 0):
-
-```sh
-curl -X POST http://127.0.0.1:3300/fake/orders -H "content-type: application/json" \
-  -d '{"shop_id":100001,"sku":"SP1-CN-DAY-1GB-03D","quantity":1}'
-```
-
-| | How |
-|---|---|
-| Orders | A push (code 3) says that an order changed; every 10 minutes `get_order_list` by `update_time`, and `get_return_list`, list what changed meanwhile. Either way `get_order_detail` reads it afresh. Each line is one model of one item, so two options of one listing are two lines. |
-| Refunds | `get_return_list`, which lists by time only, read from the order's time on, 15 days at a time. `ACCEPTED` refunds the buyer; `CANCELLED` and `CLOSED` end the return without a refund; anything else is still being decided. |
-| Money | `get_escrow_detail`: its `escrow_amount`, final once the order is `COMPLETED`, when Shopee releases it. |
-| Prices and stock | `update_price` and `update_stock`, a listing at a time. The seller creates each listing in Seller Centre with our listing code as its parent SKU and our SKUs as its options'; `search_item` and `get_model_list` find them, and their ids are kept. |
-| Chat and shipping | Stubs, as agreed: they log ids only. |
-| Signatures | HMAC-SHA256 with the partner key: of partner id, path and timestamp, plus access token and shop id for a shop's call; of `PUBLIC_URL/webhooks/shopee`, `\|` and the raw body for a push, which is checked before anything else and answered with 204 and no body. |
-| Tokens | Encrypted with `ENCRYPTION_KEY`. An access token lasts 4 hours and is refreshed 5 minutes before; a refresh token works once, so a refresh holds a lock on the shop's credential row, and two processes refresh once between them. A refused refresh marks the shop as needing authorization: nothing is read or sent for it, and it is on the to-do list. So is an authorization that ends within 7 days; Shopee's last a year at most. |
-
-Answers to the open questions of the design:
-
-- **Endpoint and field names** are as above, checked against the documents.
-- **Does Shopee cancel an eSIM order not marked shipped in time?** Yes: every order has a `ship_by_date`, and "Seller did not Ship" and "Auto Cancel" are among its cancellation reasons. Marking an order shipped is a stub here, so a real integration must ship each order before that date.
-
-Not checked, and to confirm with a real account:
-
-- `get_return_list`'s first page: the document says both that `page_no` defaults to 0 and that its example is 1. The client starts at 1.
-- What `CLOSED` means for a return. The document lists the status without saying; the client reads it as ended without a refund.
-- Whether Shopee signs the request with which the Console checks the push address. The system refuses an unsigned push.
-- An order in `IN_CANCEL`, while the buyer's request to cancel is open, counts as paid: its eSIMs are bought, and refunded if Shopee cancels it.
-
-### Lazada
-
-The client is written from Lazada Open Platform's documents, read on open.lazada.com in December 2026. `LAZADA_BASE_URL` and `LAZADA_AUTH_URL` point at the fake Lazada that `npm run fake-server` starts; with the real `https://api.lazada.com.my/rest` and `https://auth.lazada.com`, the App's key and secret, and `PUBLIC_URL/webhooks/lazada` as the push address in the App Console, it is the same code.
-
-A shop is connected as on Shopee: **Authorize…** on the to-do list, log in as its seller at Lazada (the fake shows its seller), and back. Lazada names the shop only in the tokens it gives, so a shop authorized as another Lazada shop is refused, and those tokens are not kept. Once the prices are published, a minute later, a buyer can order in the fake:
-
-```sh
-curl -X POST http://127.0.0.1:3400/fake/orders -H "content-type: application/json" \
-  -d '{"seller_id":"200001","sku":"LZ1-CN-DAY-1GB-03D","quantity":1}'
-```
-
-| | How |
-|---|---|
-| Orders | A push (message type 0 for an order, 10 for a reverse order) says that an order changed: it is stored and answered with 200 at once, as Lazada wants within 500 ms, and the order is read in the background. Every 10 minutes `GetOrders` by update time and `GetReverseOrdersForSeller` by modified time list what changed meanwhile. Either way `GetOrder` and `GetOrderItems` read it afresh. Lazada lists one order item for each unit bought, so each line is one card. |
-| Refunds | `GetReverseOrdersForSeller` of the order. Each reverse order line is a request about one order item, which is one card. `CANCEL_SUCCESS`, `REFUND_PENDING`, `REFUND_SUCCESS` and the like refund the buyer; `REQUEST_REJECT`, `REFUND_REJECTED`, `RTM_CANCELED` and the like end the request without a refund; an item whose status is `returned` or `canceled` is refunded whatever its lines say, and with none: Lazada makes no reverse order for a cancellation before shipping. Lazada's documents disagree on that, and its item statuses and lines are read apart, so they can come in any order: an item Lazada refunded is one refund, `item-` and its order item id, which takes on the first request not refused, with its card. Lines refused stay as they are. |
-| Money | `QueryTransactionDetails` of the order, less than 180 days at a time. Every transaction is a row of the ledger, kept by its `transaction_number`. |
-| Prices and stock | `UpdatePriceQuantity`, at most 50 SKUs a call; Lazada sets no limit on a product's price range, so a listing sent in two calls breaks none. The seller creates each listing in Seller Center as one product, with our SKUs as its seller SKUs; `GetProducts` finds them, and their ids are kept. |
-| Chat and shipping | Stubs, as agreed: they log ids only. |
-| Signatures | HMAC-SHA256 with the app secret: of the API path and every parameter's name and value, sorted, in upper-case hex, which gives the result of Lazada's own example; of the app key and the raw body for a push, which is checked before anything else. |
-| Tokens | Kept and refreshed by the same code as Shopee's: encrypted, refreshed 5 minutes before the access token ends, under a lock on the shop's credential row. A refresh does not extend the refresh token (50 days in Lazada's example), so when it ends the seller must authorize us again: the shop is on the to-do list 7 days before. |
-
-Answers to the open questions of the design:
-
-- **Endpoint and field names** are as above, checked against the documents.
-- **Does Lazada return one order row per unit?** Yes. `GetOrderItems` has no quantity: each unit is an order item with its own id, status and price, and Lazada cancels and refunds by order item.
-- **What marks a Lazada order as fully settled?** Lazada has no such mark. The system takes an order as settled once every item is in a final status (`delivered`, `canceled`, `returned`, `failed` or `lost`) and every transaction of it has been paid out (`paid_status`), or once every item was cancelled. Like Shopee's, its money is read again for 30 days after a refund, and once after them. Lazada's finance dates are read by Malaysian date, each once, in parts of at most 180. An eSIM order reaches `delivered` only once the system tells Lazada it is delivered (`DeliverDigital`), which is a stub here like marking it shipped: until that is written, a real order is never taken as settled, and its profit stays estimated.
-
-Not checked, and to confirm with a real account:
-
-- The statuses `GetReverseOrdersForSeller` gives. Its documents name `REQUEST_INITIATE`, `REQUEST_REJECT`, `REQUEST_CANCEL` and `CANCEL_SUCCESS`, and the push documents others (`RTM_INIT`, `REFUND_SUCCESS` and so on); the client knows both. A return to the seller has no status for its refund, so the item's `returned` says it.
-- `paid_status`: documented as Yes or No, with "Not paid" in the example. "Yes" and "Paid" count as paid out.
-- `GetReverseOrdersForSeller`'s largest page: not documented, so the client asks for its default of 10.
-- The error `UpdatePriceQuantity` gives for a product the seller deleted: not documented. After any refusal the client finds the product again by SKU before the next try.
-- `payment_time`, "in milliseconds local time": read as a moment. Without one, an order past `unpaid` counts as paid when it was placed.
-- Sellers who authorize through a subscription in Lazada's Service Market: Lazada says their refresh token cannot be used, and their access token lasts as long as the subscription. Their refresh is refused, and the shop shows as needing authorization.
-
-### The admin pages
-
-Open `http://localhost:3100/admin` and log in with `ADMIN_PASSWORD` from `.env`.
-
-- **To-do**: everything that needs a person, with a button to deal with it. It is worked out from the data each time, so an entry is gone once its cause is. Waiting buyers come first, then money at risk, then the rest.
-- **Orders**: each eSIM's status, and the profit with where every amount comes from. A delivered eSIM can be sent again, and a failed one bought again or as another product.
-- **Refunds**: decide website refunds, say which eSIM a Shopee or Lazada refund was for, and follow the provider's money back.
-- **Listings**: every option's target price next to the one buyers see. Set a price or go back to the default one, and approve large price changes one by one or many at once.
-- **Report**: profit and refund rate by channel, destination and type, for any range of days from 2000 to 2099.
-
-There is one admin. The session is a signed cookie that lasts 12 hours, and that neither scripts nor other sites can use. QR codes and buyers' details appear on no admin page.
-
-To see the demo's orders there, run `npm run demo`, change `esim` to `esim_demo` at the end of `DATABASE_URL` in `.env`, and start the system again.
-
-### Refunds and the provider, by hand
-
-The fakes take what a buyer, a platform or the provider would do under `/fake/`, which is none of theirs. Each change is pushed to the system as the platform would push it, and the system reads it with its real client. A request that makes no sense is answered 400, saying why. A website buyer asks for a refund on their order page. The admin pages show each order's id at its platform and each eSIM's ICCID.
-
-An order can hold several options, at a price of its own until the system has published its prices:
-
-```sh
-curl -X POST http://127.0.0.1:3300/fake/orders -H "content-type: application/json" \
-  -d '{"shop_id":100001,"lines":[{"sku":"SP1-CN-DAY-1GB-03D","quantity":2,"price":14.88},{"sku":"SP1-CN-DAY-1GB-04D","quantity":1,"price":17.28}]}'
-```
-
-| | Shopee, port 3300, with `shop_id` | Lazada, port 3400, with `seller_id` when it has more than one |
-|---|---|---|
-| A buyer orders | `POST /fake/orders`: `sku`, `quantity` and `price`, or `lines` of them | The same; the answer lists the `order_item_ids`, one for each card |
-| A buyer asks for a refund, and the platform decides | `POST /fake/orders/{order_sn}/returns`: `sku` (unless the order has one option), `quantity` (1 unless said), `refund_amount`, `status` `REQUESTED` (unless said), `ACCEPTED`, `CANCELLED` or `CLOSED`. Send its `return_sn` again with another status to decide it | `POST /fake/orders/{order_id}/reverses`: `order_item_id` (unless the order has one), `request_type` `ONLY_REFUND` (unless said), `RETURN` or `CANCEL`, `status` such as `REFUND_INIT` (unless said), `REFUND_SUCCESS`, `REFUND_REJECTED` or `CANCEL_SUCCESS`, `refund_amount`. Send its `reverse_order_id` again to change it |
-| The platform cancels, or the buyer returns | `POST /fake/orders/{order_sn}/cancel` | `POST /fake/orders/{order_id}/items`: `status` `canceled` or `returned`, and the `order_item_ids` (all unless said) |
-| The platform pays | `POST /fake/orders/{order_sn}/complete`: `escrow` | `POST /fake/orders/{order_id}/items` with `status` `delivered`, and `POST /fake/orders/{order_id}/transactions`: `fee_name`, `amount` |
-
-A platform says how many eSIMs a refund is for, not which: when an order has more than one that could be meant, the refund waits on the to-do list for an admin to say which, and none is stopped until then.
-
-The system reads the platforms' money when it starts and once a day after: start it again to see a settlement now.
-
-The fake provider, on port 3200:
-
-| | |
-|---|---|
-| What it sold, with ICCIDs and without the codes | `GET /fake/esims` |
-| A buyer starts using an eSIM, or uses it up | `POST /fake/esims/{iccid}/status`: `status` `INUSE` or `USED` |
-| The next purchases go wrong, one each | `POST /fake/next-purchases`: `misbehave`, a list of `accept-then-time-out` (sold, the answer too late: the system asks again with the same key), `time-out-then-4010`, `notify-first`, `fail-then-succeed`, `notify-three-times`, `never-notify`, `low-balance`, `no-card`, `not-on-sale` (refused, nothing sold) or `{"httpStatus":500}` |
-
-For example, a refund of a used eSIM on Shopee. Order one eSIM, wait for its QR code, find its ICCID, mark it in use, and accept a return:
-
-```sh
-curl -X POST http://127.0.0.1:3300/fake/orders -H "content-type: application/json" \
-  -d '{"shop_id":100001,"sku":"SP1-CN-DAY-1GB-03D","price":14.88}'
-curl http://127.0.0.1:3200/fake/esims
-curl -X POST http://127.0.0.1:3200/fake/esims/{iccid}/status -H "content-type: application/json" -d '{"status":"INUSE"}'
-curl -X POST http://127.0.0.1:3300/fake/orders/{order_sn}/returns -H "content-type: application/json" \
-  -d '{"shop_id":100001,"status":"ACCEPTED"}'
-```
-
-The refund is approved at once, and as the eSIM is in use the system ends it at the provider. The to-do list then says that the provider owes us for it, with the amount to ask back; until the provider has ended it, the list says too that a refunded eSIM is in use.
-
-### The demo
-
-To see the whole system work, run the demo. It takes orders from all three channels through buying, delivery, three kinds of refund, profit and the report, in a database of its own (`esim_demo`), which it empties first. It needs only the first three steps above, and can be run again at any time.
-
-```sh
-npm run demo
-```
-
-## Refunds and profit
-
-### Refunds
-
-**A refund stops that card's service, and only that card's.** While it waits for a decision the card is held: not bought, not delivered, its QR code hidden. Rejected or taken back, the card goes on as before. Approved, it stops for good:
-
-| The card was | When the refund is approved | What the eSIM costs us |
-|---|---|---|
-| Not bought yet | Never bought | Nothing |
-| Being bought | Too late to stop: if an eSIM comes, it is never delivered | Its cost, unless the provider returns it |
-| Bought or delivered | Hidden for good | Its cost, unless the provider returns it |
-
-- **Website.** The buyer picks the cards on their order page (`POST /orders/<token>/refunds` with `{"requestId":"R1","cards":["<card id>"]}`) and can take the request back (`DELETE /orders/<token>/refunds/<id>`). An admin decides. An unused card is refunded in full; for a used one, or one the provider cannot tell about, the admin enters the amount, never more than was paid for that card.
-- **Shopee and Lazada.** Refunds are decided in their seller centers, and we follow. A platform says how many cards are refunded, not which, so for "1 of 3" the system holds the card that costs us least (not bought, then not delivered, then not used) until an admin confirms that one or picks another. Until then nothing is stopped for good. With nothing to choose, it confirms by itself. The platform's refund total is shared out over the cards, to the sen.
-- **An order the platform cancels** is refunded in full: every card not refunded yet, and every request still open; the buyer keeps nothing of it, whatever a refund approved before said. One paid and cancelled before we first read it is a sale refunded in full too, which the report counts; one to be paid on delivery was never paid. Such orders saved before this rule came in were saved as never paid, and stay so.
-- **An item Lazada cancels alone is never bought.** Its order and its refunds are saved together; while its refunds cannot be read, a new order with such an item waits, and is read again. An item cancelled after its order was saved, while its refunds cannot be read, can still be bought, as when a refund comes too late; its refund follows once they can.
-- **Refunded cards are checked every day.** A buyer who saved the QR code could still use it, so a card found in use is ended at the provider; some types cannot be, and those are left for an admin.
-- **Two amounts are recorded apart:** what the buyer got back (Buyer Refund, MYR) and what the provider credits us (Provider Refund, USD, at the rate of the original cost). A Provider Refund not recorded yet is listed as awaited, which is not the same as 0.
-
-### Profit
-
-**An order's profit is the sum of its ledger,** `FinanceEntry`: one row for every amount in or out, each with its source, currency and rate, and a unique reference, so that nothing counts twice. A corrected amount updates its own row.
-
-| Money | Where it comes from |
-|---|---|
-| Shopee, Lazada | What the platform says it paid us, after its fees and refunds. Read once a day until it has reported all of it, and for 30 days after a refund, since a platform then corrects its figures. Figures that may not count the refund yet, the same as the last ones read or more than the buyer kept, do not settle the order. |
-| Website | What the buyer paid, less the gateway's fee and the Buyer Refunds. |
-| Every eSIM bought | Its cost, recorded the moment it arrives, whatever happens to the card. |
-| Provider Refund | What an admin records. |
-
-**Everything is in MYR.** An eSIM's cost is its net price in USD × `USD_TO_MYR`, and both are saved with the purchase, so a later change of rate does not rewrite past profit. A Provider Refund, in USD, is converted at the rate of the cost it returns. The rate is fixed configuration, 4.00, as the assignment sets it.
-
-Until the platform has reported all of its money, or while a card is still to be bought, the profit is shown as **estimated**: what the buyer paid and did not get back, less the channel's fee (`FEE_RATE_*`) and the cards' cost, plus Provider Refunds. An estimate is never stored.
-
-The three kinds of refund on each channel, for a card that sells at RM 60 and costs USD 10 × 4.00 = RM 40. Shopee's fee is RM 6 and Lazada's RM 4.80, both returned with a refund; the website's gateway keeps its RM 1.80. Shopee's is a round 10% for the example, not the 18% configured for estimates: a settled order uses what Shopee reports.
-
-| | Shopee | Lazada | Website |
-|---|---|---|---|
-| Refunded before use, the provider returns all | 0.00 | 0.00 | −1.80 |
-| Refunded after use, the provider returns USD 3 | −28.00 | −28.00 | −29.80 |
-| 1 of 3 cards refunded, the provider returns all for it | 28.00 | 30.40 | 34.60 |
-
-### The report, and why this one
-
-**Profit and refund rate by channel, destination and type of plan**, for any range of days from 2000 to 2099. The end of `npm run demo` shows one:
-
-```text
-Channel  Destination  Type       Cards  Refunded  Refund rate  Profit
-Shopee   China        Day pass       3         1       33.33%    8.35  estimated
-Shopee   Singapore    Day pass       3         1       33.33%    5.41
-Shopee   Vietnam      Data plan      1         1      100.00%   -4.26
-```
-
-It answers the question a seller of eSIMs has every month: **what should we sell more of, reprice, or stop selling, and where?**
-
-- **Profit, not sales.** The same plan at the same price earns differently on each channel, because their fees are so far apart (18%, 8% and 3% here). Sales alone would rank them wrongly.
-- **The refund rate next to it.** For an eSIM refunded after use we may never get its cost back. A row can sell well and still lose money, and this shows why.
-- **The same split as the listings.** Destination and type are how listings are grouped, so a bad row points at the listings to change. By SKU, 570 plans on 4 shops would be mostly rows of one sale; by day, it would say when, but not what to do.
-
-How it counts: an order belongs to the day it was placed, Malaysian time, and a refund counts back to that day, so a past month can still change. The refund rate is refunded cards ÷ paid cards. Money that belongs to a whole order is shared out over its items, and the parts always add up to the order: on Shopee and Lazada by price less refunds, on the website by price, its refunds being counted on their own cards. On Lazada the price is what the buyer paid for that item, after its vouchers; the last item with a price takes the odd sen, never a free gift. So refunding one country's eSIM does not lower another's profit, as long as a platform returns its fee with a refund, which we assume. Rows that hold an estimate say so.
-
-## Test
-
-```sh
-npm test
-npm run typecheck
-```
-
-The tests need the first three steps above. They run the real system on a real PostgreSQL database, because row locks and unique constraints carry much of its correctness; only the time and the outside services are stand-ins. The tests of orders, refunds and money start from what reaches the system: a website order, a provider webhook, and for Shopee and Lazada either the platform's own pushes and answers, through the real client against the fake platform ([test/shopee.spec.ts](test/shopee.spec.ts), [test/lazada.spec.ts](test/lazada.spec.ts)), or, for what works the same on both, the order as their clients read it. They expect figures worked out by hand. The tests cover:
-
-| | |
-|---|---|
-| **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer, a process killed while its purchase is unanswered |
-| **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
-| **Shopee** | From Shopee's own pushes and answers, through the real client against the fake Shopee: authorization, tokens refreshed once between two processes, orders, the three kinds of refund, cancellation, settlement, prices and stock |
-| **Lazada** | The same from Lazada's: authorization, tokens, a line for each unit, the three kinds of reverse order, cancellation before shipping, settlement paid out in parts, prices and stock, and the signature of Lazada's own example |
-| **Refunds** | Every state of a card, refund against purchase and delivery, a refund approved while its card is being sent, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
-| **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
-| **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock, two price changes at once |
-| **The edges** | Signatures, encryption, logs without personal data, the admin's login, and no QR code of a held or refunded card on any page |
-
-After each test of orders and refunds, these must hold:
-
-- every eSIM the provider sold has exactly one cost row, and no eSIM is on two cards;
-- no hidden QR code is shown;
-- an unpaid order has no card, and every card of a paid, cancelled order has an approved refund or was never bought, with no purchase left to make;
-- every message we received is done, still to be tried, or given up for an admin, and one an admin ignored stays so;
-- a refund an admin must confirm a card for offers one.
-
-One more test runs the demo, twice.
-
-Four tests run two instances of the system side by side, which it does not do, and show what would go wrong: a card sent twice, an older settlement figure saved over a newer one, and two listing prices out of order. They are marked as expected to fail (`it.fails`), and the problems are listed under [With more time](#with-more-time).
-
-The tests create their own database, `esim_test`, and empty it as they go, so they refuse to run on a database whose name does not end in `_test`. On Windows, start them from `D:\...` rather than `d:\...`: from a lower-case drive letter, Vitest loads nothing and reports a `SyntaxError`.
 
 ## Listing grouping
 
@@ -340,38 +77,7 @@ Every listing has two tiers, **Data × Days**, even when Data has one option, be
 - **Titles say what is sold**, for example `China eSIM Daily 1/2/3GB · 4–10 Days`. Every description says that the eSIM must be activated within 60 days, and that its days count from the first connection.
 - **Hong Kong & Macau.** 30 of its products have `Unlimited` in their code, but their name and allowance say 100GB a day. They are sold as 100GB a day.
 
-### Built for change
-
-- **A listing's code is made from its ranges** (`CN-DAY-1-3GB-04-10D`), and a SKU from its shop, product and option (`SP1-CN-DAY-3GB-07D`). Neither ever changes. The provider product behind a SKU can. A code keeps the range it was made for, while the title names the days actually sold: `CN-DAY-1-3GB-11-30D` is titled "12–30 Days", as China sells no 11-day plan.
-- **A new product inside a range** becomes one more option on its listing. Nothing else changes, not even the title.
-- **A product outside every range** stops `npm run seed`, naming the product. Adding a range for it creates a new listing; the old listings stay as they are. Published listings are never split, merged or regrouped.
-- **Limits are configuration** per channel. A listing that would break one stops the command, naming the listing, the limit and the prices, and nothing is saved in any shop.
-
-### Considered and not adopted
-
-| Alternative | Why not |
-|---|---|
-| Fewest listings, searched per destination | Every destination gets different boundaries (China 1–4 / 5–15 / 20–30, for example), so buyers and staff see a different split in every country. |
-| Shopee ranges aligned to weeks: 1–3, 4–7, 8–14, 15–30 (40 listings) | One more boundary, so more durations a buyer compares across two listings (12 and 15 days end up apart). Hong Kong & Macau reaches 48 of 50 options. |
-| Other Hong Kong & Macau boundaries: 1–5, 6–15, 16–30 (35 listings) | Breaks the shared boundaries; 45 options and 5.96× leave less room. |
-| Unlimited listings with one tier | Adding an option later would change the tiers of a published listing. |
-| One Shopee listing per destination, with an inflated original price and a discount | Shopee Malaysia applies the 7× limit to discounted prices too. It does not solve the 50-option limit either, and it relies on promotions that expire. |
-| Lazada copies Shopee (36 listings) | Safest if Lazada tightens its rules, but spreads sales over twice as many pages for nothing today. |
-| Lazada at its largest (11 listings, Unlimited mixed in) | Exactly 60 options leaves no room to add one, and it mixes two purchases. |
-
-### Limits used
-
-The grouping uses the assignment's limits. Shopee's and Lazada's own documents differ in places, which is one more reason the limits are configuration:
-
-| Limit | Used | Found in the platforms' documents |
-|---|---|---|
-| Shopee tiers | 2 | 2 (Shopee MY Seller Education Hub) |
-| Shopee options per listing | 50 | 100 on Shopee Singapore, possibly for fashion only |
-| Shopee price range | 7× | 7×, on the price and on the discounted price (Shopee MY Seller Education Hub) |
-| Lazada tiers | 2 | 2 (Open Platform, `VARIATION_SIZE_LIMIT`) |
-| Lazada options per listing | 60 | No total found; at most 50 options per tier (`OPTIONS_SIZE_LIMIT`) |
-
-One price looks odd and is kept as the provider sets it: China's 1GB data plan costs more for 5 days (RM 8.76) than for 7 days (RM 8.40).
+How listings stay as they are while the catalogue changes, the alternatives considered, and where the limits come from: [docs/listing-grouping-choices.md](docs/listing-grouping-choices.md).
 
 ## Database
 
@@ -412,6 +118,81 @@ erDiagram
 
 Every status change is an update conditioned on the old status, and a transaction that moves a card or a refund locks the order row first. [docs/design.md](docs/design.md) explains the rest.
 
+## How it works
+
+| | |
+|---|---|
+| **Orders in** | Our website's server posts each paid order to `POST /website/orders`. Shopee and Lazada orders arrive by push and by a poll every 10 minutes: pushes make an order fast, and polling makes sure none is missed. Either way the order is read afresh from the platform. |
+| **Buying** | One eSIM for each unit, from the provider's `order/create`, with an idempotency key saved before the call and sent again after an unknown answer. The provider's webhook brings the result, and the QR code is stored on the card it belongs to. |
+| **Delivery** | The website buyer's order page shows each QR code. On Shopee and Lazada it is sent in the platform chat, which is a stub here. |
+| **Prices** | The provider's cost × `PRICE_MARKUP` (1.5) × `USD_TO_MYR` (4.00), unless an admin sets a price for an option in a shop. Changes are pushed to Shopee and Lazada a listing at a time; a listing whose prices would break Shopee's 7× is not published. |
+| **Personal data** | Buyers' details are encrypted with `ENCRYPTION_KEY` and deleted 90 days after the order was placed; their region, and whether they bought from the shop before, stay. Logs carry ids only. |
+
+The provider's, Shopee's and Lazada's clients, and what could not be checked without real accounts: [docs/integrations.md](docs/integrations.md).
+
+## Refunds and profit
+
+- **A refund stops that card's service, and only that card's.** A website buyer asks on their order page, and an admin decides. Shopee and Lazada refunds are decided in their seller centres, and the system follows. A platform says how many cards are refunded, not which, so for "1 of 3" the system holds the card that costs us least until an admin confirms it or picks another.
+- **Two amounts are recorded apart:** what the buyer got back (Buyer Refund, MYR), and what the provider credits us (Provider Refund, USD), which an admin enters once the provider has answered a request made by hand.
+- **An order's profit is the sum of its ledger,** `FinanceEntry`: one row for every amount in or out, each with its source, currency, rate and a unique reference, so that nothing counts twice. Shopee's money comes from its escrow, Lazada's from its finance transactions, the website's from what the buyer paid less the gateway's fee. Everything is in MYR, at a fixed 4.00 per USD. Until a platform has reported all of its money, the profit is shown as estimated.
+
+The three kinds of refund on each channel, for a card that sells at RM 60 and costs USD 10 × 4.00 = RM 40. Shopee's fee is RM 6 and Lazada's RM 4.80, both returned with a refund; the website's gateway keeps its RM 1.80. Shopee's is a round 10% for the example, not the 18% configured for estimates: a settled order uses what Shopee reports.
+
+| | Shopee | Lazada | Website |
+|---|---|---|---|
+| Refunded before use, the provider returns all | 0.00 | 0.00 | −1.80 |
+| Refunded after use, the provider returns USD 3 | −28.00 | −28.00 | −29.80 |
+| 1 of 3 cards refunded, the provider returns all for it | 28.00 | 30.40 | 34.60 |
+
+Every rule, with the states a card can be in: [docs/refunds-and-profit.md](docs/refunds-and-profit.md).
+
+### The report, and why this one
+
+**Profit and refund rate by channel, destination and type of plan**, for any range of days. The end of `npm run demo` shows one:
+
+```text
+Channel  Destination  Type       Cards  Refunded  Refund rate  Profit
+Shopee   China        Day pass       3         1       33.33%    8.35  estimated
+Shopee   Singapore    Day pass       3         1       33.33%    5.41
+Shopee   Vietnam      Data plan      1         1      100.00%   -4.26
+```
+
+It answers the question a seller of eSIMs has every month: what should we sell more of, reprice, or stop selling, and where? Profit rather than sales, because the channels' fees are far apart; the refund rate next to it, because a card refunded after use may never earn its cost back; and the same split as the listings, so that a bad row points at the listings to change. How it counts: [docs/refunds-and-profit.md](docs/refunds-and-profit.md#the-report-and-why-this-one).
+
+## Test
+
+```sh
+npm test
+npm run typecheck
+```
+
+The tests need the first three steps above. They run the real system on a real PostgreSQL database, because row locks and unique constraints carry much of its correctness; only the time and the outside services are stand-ins. The tests of orders, refunds and money start from what reaches the system: a website order, a provider webhook, and for Shopee and Lazada either the platform's own pushes and answers, through the real client against the fake platform ([test/shopee.spec.ts](test/shopee.spec.ts), [test/lazada.spec.ts](test/lazada.spec.ts)), or, for what works the same on both, the order as their clients read it. They expect figures worked out by hand. The tests cover:
+
+| | |
+|---|---|
+| **Never buying twice** | Orders sent twice or at once, lost and late answers, the same key refused after a timeout, double clicks, two workers, webhooks repeated or before the answer, a process killed while its purchase is unanswered |
+| **Failures** | Each of the provider's refusals, retries with a new key, a success after a failure, an unknown result left to an admin |
+| **Shopee** | From Shopee's own pushes and answers, through the real client against the fake Shopee: authorization, tokens refreshed once between two processes, orders, the three kinds of refund, cancellation, settlement, prices and stock |
+| **Lazada** | The same from Lazada's: authorization, tokens, a line for each unit, the three kinds of reverse order, cancellation before shipping, settlement paid out in parts, prices and stock, and the signature of Lazada's own example |
+| **Refunds** | Every state of a card, refund against purchase and delivery, a refund approved while its card is being sent, 1 of 3, cancellations, stale and repeated notices, cards used after a refund |
+| **Money** | Every ledger row of the nine cases above, settlement in parts, refunds after settlement, rounding, the report |
+| **Listings** | Each limit, the 7× to the sen, all 570 products exactly once per shop, prices and stock, two price changes at once |
+| **The edges** | Signatures, encryption, logs without personal data, the admin's login, and no QR code of a held or refunded card on any page |
+
+After each test of orders and refunds, these must hold:
+
+- every eSIM the provider sold has exactly one cost row, and no eSIM is on two cards;
+- no hidden QR code is shown;
+- an unpaid order has no card, and every card of a paid, cancelled order has an approved refund or was never bought, with no purchase left to make;
+- every message we received is done, still to be tried, or given up for an admin, and one an admin ignored stays so;
+- a refund an admin must confirm a card for offers one.
+
+One more test runs the demo, twice.
+
+Four tests run two instances of the system side by side, which it does not do, and show what would go wrong: a card sent twice, an older settlement figure saved over a newer one, and two listing prices out of order. They are marked as expected to fail (`it.fails`), and the problems are listed under [With more time](#with-more-time).
+
+The tests create their own database, `esim_test`, and empty it as they go, so they refuse to run on a database whose name does not end in `_test`. On Windows, start them from `D:\...` rather than `d:\...`: from a lower-case drive letter, Vitest loads nothing and reports a `SyntaxError`.
+
 ## Tools, and why
 
 | Choice | Why |
@@ -435,15 +216,15 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 - **A QR code sent in a platform chat cannot be taken back.** If such a card is refunded, the system stops it at the provider when the provider allows it, and checks refunded cards daily; one it cannot stop goes to an admin. On the website, the QR code is simply hidden.
 - **Sending the eSIM in the chat and marking an order shipped are stubs** on Shopee and Lazada, as agreed: they log ids only. So is Lazada's `DeliverDigital`, which a real Lazada order needs before it counts as settled.
 - **All 570 products are sold.** The assignment allows dropping some, but none breaks a limit. Hong Kong & Macau's 30 "Unlimited" products are sold as the 100GB a day their name and allowance say.
-- **The provider's arrays are signed with their index as a key**, as above.
+- **The provider's arrays are signed with their index as a key**, as [docs/integrations.md](docs/integrations.md#the-provider) explains.
 - **A provider product code always means the same plan.** The provider's documents call `productCode` unique and unchangeable, so a listed option keeps its product: one whose destination, days or data changed under the same code would sell as before.
-- What could not be checked without real accounts is listed under [Shopee](#shopee) and [Lazada](#lazada).
+- What could not be checked without real accounts is listed in [docs/integrations.md](docs/integrations.md), under Shopee and Lazada.
 
 ## With more time
 
 - Send the eSIM in Shopee's and Lazada's chats, mark orders shipped, and tell Lazada an order is delivered, so that its orders settle.
 - Create and update listings through the platforms' APIs, instead of in their Seller Centres.
-- Confirm the unchecked points above with a sandbox account on each platform and the provider.
+- Confirm the points [docs/integrations.md](docs/integrations.md) lists as unchecked with a sandbox account on each platform and the provider.
 - Read the real fee of each order from the platform before settlement, and take a daily exchange rate.
 - Replace a faulty eSIM, warn before the provider balance runs out (`account/balance`), and keep the encryption key in a KMS.
 - Several admin accounts with their own roles, and a record of who did what.
@@ -456,6 +237,11 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 |---|---|
 | `docs/design.md` | The design, and why it is what it is |
 | `docs/listing-grouping.md` | Every listing, option and price, written by `npm run seed` |
+| `docs/listing-grouping-choices.md` | How the grouping stays stable, the alternatives considered, the limits' sources |
+| `docs/integrations.md` | The provider, Shopee and Lazada: endpoints, signatures, tokens, open questions |
+| `docs/refunds-and-profit.md` | Refunds, profit and the report, in full |
+| `docs/trying-it-by-hand.md` | The buyer's order page, the admin pages, the fakes, `npm run demo` |
+| `docs/interactive-demo.md` | The guided browser demo, `npm run showcase` |
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
 | `admin-ui/` | The admin pages, in React |
 | `demo/` | `npm run demo` |
