@@ -13,6 +13,10 @@ export default defineConfig({
     globalSetup: 'test/support/migrate.ts',
     // All files share one database.
     fileParallelism: false,
+    // Each test starts the system on a real database, and often fake platforms over HTTP: under
+    // 1.2 s on a quiet machine, but over Vitest's 5 s and 10 s defaults on a busy one.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     env: { DATABASE_URL: databaseUrl },
   },
 });
