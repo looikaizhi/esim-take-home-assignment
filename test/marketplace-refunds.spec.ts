@@ -657,6 +657,40 @@ describe('an order the platform cancels', () => {
     expect((await db.refundCase.findFirstOrThrow()).buyerRefundMyr!.toFixed(2)).toBe('14.88');
   });
 
+  it('leaves the buyer nothing paid, even after a refund of part of a card was approved', async () => {
+    const app = await start();
+    await delivered(app, oneCard);
+    await reports(app, oneCard, [refund({ status: 'APPROVED', totalMyr: new Decimal('5.00') })]);
+
+    await reports(app, { ...oneCard, status: 'CANCELLED' }, [refund({ status: 'APPROVED', totalMyr: new Decimal('5.00') })]);
+
+    // Nothing kept from the buyer, less the eSIM's cost; with the RM 5.00 alone, 9.88 x 0.82 - 9.92 = -1.82.
+    expect(await app.profits.of((await orderRow()).id)).toMatchObject({ profitMyr: '-9.92', estimated: true });
+    expect([await ledger(), provider.calls.length]).toEqual([[cost], 1]);
+  });
+
+  it('shares what the platform kept by price in the report, as nothing is left of either card', async () => {
+    const app = await start();
+    const twoPlans = paid({
+      buyerPaidMyr: new Decimal('42.72'),
+      items: [item('SP1', '1', 1), { externalItemId: '2', sku: 'SP1-CN-DATA-5GB-03D', quantity: 1, unitPriceMyr: new Decimal('27.84') }],
+    });
+    await delivered(app, twoPlans);
+    await reports(app, twoPlans, [refund({ status: 'APPROVED', totalMyr: new Decimal('5.00') })]);
+    await reports(app, { ...twoPlans, status: 'CANCELLED' }, [refund({ status: 'APPROVED', totalMyr: new Decimal('5.00') })]);
+    const shop = await db.shop.findUniqueOrThrow({ where: { code: 'SP1' } });
+    app.marketplace('SHOPEE').settle(shop, ID, { entries: [{ id: 'escrow', label: 'Escrow', amountMyr: new Decimal('-0.30'), at: app.clock.now() }], complete: true });
+    await app.settlements();
+
+    // -0.30 by 14.88 : 27.84 is -0.10 and -0.20; the costs are 2.48 and 4.64 x 4.00.
+    const { rows, total } = await app.reports.build('2026-01-15', '2026-01-15');
+    expect(rows.map((r) => [r.type, r.profitMyr])).toEqual([
+      ['DAILY_PACK', '-10.02'],
+      ['DATA_PACK', '-18.76'],
+    ]);
+    expect([total.profitMyr, total.estimated]).toEqual(['-28.78', false]);
+  });
+
   it('pays for an eSIM that was already being bought, and never delivers it', async () => {
     const app = await start();
     await reports(app, oneCard);

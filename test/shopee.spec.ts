@@ -267,6 +267,26 @@ describe('a Shopee order', () => {
     expect((await db.financeEntry.findMany({ orderBy: { label: 'asc' } })).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['Escrow 0.00', 'eSIM cost -9.92', 'eSIM cost -9.92']);
     expect((await app.profits.of(order.id))!.profitMyr).toBe('-19.84');
   });
+
+  it('is cancelled after payment, before we read it: paid, refunded in full, and nothing bought', async () => {
+    const app = await connected();
+    const placed = now(app);
+    shopee.placeOrder(SP1, { order_sn: '260115AAA', time: placed, lines: [{ sku: 'SP1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    shopee.updateOrder(SP1, '260115AAA', placed + 60, { order_status: 'CANCELLED' });
+    await shopee.push(SP1, '260115AAA');
+    await app.marketplaceEvents();
+    await bringEsims(app);
+    shopee.setEscrow(SP1, '260115AAA', 0);
+    await app.settlements();
+
+    const order = await orderOf('260115AAA');
+    expect([order.paidAt, order.buyerPaidMyr?.toFixed(2), order.cancelledAt]).toEqual([new Date(placed * 1000), '14.88', app.clock.now()]);
+    expect([provider.calls.length, await statuses()]).toEqual([0, ['CANCELLED']]);
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['Escrow 0.00']);
+    expect(await app.profits.of(order.id)).toMatchObject({ profitMyr: '0.00', estimated: false });
+    const day = new Date(placed * 1000 + 8 * HOUR).toISOString().slice(0, 10);
+    expect((await app.reports.build(day, day)).total).toMatchObject({ cards: 1, refundedCards: 1, profitMyr: '0.00' });
+  });
 });
 
 describe('Shopee refunds and money', () => {

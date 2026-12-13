@@ -22,10 +22,17 @@ export const keptData = {
   refundCases: { where: { status: 'APPROVED' }, include: { items: { where: active } } },
 } satisfies Prisma.OrderInclude;
 
+/** A cancelled order is refunded in full, whatever its refunds approved before say. */
+export const refundedInFull = (order: { cancelledAt: Date | null }) => order.cancelledAt !== null;
+
 /** What the buyer paid and did not get back, by the refunds approved so far. */
 export function keptFromBuyer(
-  order: Parameters<typeof paidPerCard>[0] & { refundCases: { buyerRefundMyr: Decimal | null; items: { esimUnitId: string }[] }[] },
+  order: Parameters<typeof paidPerCard>[0] & {
+    cancelledAt: Date | null;
+    refundCases: { buyerRefundMyr: Decimal | null; items: { esimUnitId: string }[] }[];
+  },
 ): Decimal {
+  if (refundedInFull(order)) return new Decimal(0);
   const perCard = paidPerCard(order);
   const sum = (amounts: Decimal[]) => amounts.reduce((a, b) => a.plus(b), new Decimal(0));
   // A platform may not say how much: then it is what was paid for the cards.

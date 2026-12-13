@@ -21,6 +21,9 @@ export interface Received {
   changedAfterPayment: boolean;
 }
 
+/** What else is saved in the same transaction as the order, once it is. */
+export type AlsoSaved = (tx: Prisma.TransactionClient, order: Order) => Promise<void>;
+
 const KEEP_BUYER_DETAILS_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** When an order's buyer details are deleted: the purge job takes them once this has come. */
@@ -46,24 +49,31 @@ export class OrderIntake {
    * counts too, another buyer included while we keep the first one's details; a platform may
    * adjust its amounts after payment.
    */
-  async receive(shop: Shop, order: ChannelOrder): Promise<Received> {
+  async receive(shop: Shop, order: ChannelOrder, alsoInTransaction?: AlsoSaved): Promise<Received> {
     try {
-      return await this.receiveOnce(shop, order);
+      return await this.receiveOnce(shop, order, alsoInTransaction);
     } catch (error) {
       const sentTwiceAtOnce = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
       if (!sentTwiceAtOnce) throw error;
-      return this.receiveOnce(shop, order); // the other one saved it: now it is an update
+      // The other one saved it: now it is an update. All of it rolled back, alsoInTransaction too, and runs again.
+      return this.receiveOnce(shop, order, alsoInTransaction);
     }
   }
 
-  private receiveOnce(shop: Shop, order: ChannelOrder): Promise<Received> {
+  private receiveOnce(shop: Shop, order: ChannelOrder, alsoInTransaction?: AlsoSaved): Promise<Received> {
     return this.database.$transaction(async (tx) => {
       const where = { shopId_externalOrderId: { shopId: shop.id, externalOrderId: order.externalOrderId } };
       const found = await tx.order.findUnique({ where });
-      if (!found) return { order: await this.create(tx, shop, order), changedAfterPayment: false };
-      await lockOrder(tx, found.id);
-      const saved = await tx.order.findUniqueOrThrow({ where, include: { items: true } });
-      return this.update(tx, shop, saved, order);
+      let received: Received;
+      if (!found) {
+        received = { order: await this.create(tx, shop, order), changedAfterPayment: false };
+      } else {
+        await lockOrder(tx, found.id);
+        const saved = await tx.order.findUniqueOrThrow({ where, include: { items: true } });
+        received = await this.update(tx, shop, saved, order);
+      }
+      await alsoInTransaction?.(tx, received.order);
+      return received;
     });
   }
 
@@ -85,7 +95,18 @@ export class OrderIntake {
     });
     await this.keepBuyerDetails(tx, shop, created, order);
     if (order.status === 'PAID') await this.onPaid(tx, shop, created);
+    if (order.status === 'CANCELLED' && created.paidAt) await this.paidThenCancelled(tx, shop, created);
     return created;
+  }
+
+  /**
+   * Paid, and cancelled before we heard of its payment: a sale refunded in full, as one cancelled
+   * later is. Its cards are refunded before anything could buy them, in this transaction.
+   */
+  private async paidThenCancelled(tx: Prisma.TransactionClient, shop: Shop, order: Order & { items: OrderItem[] }) {
+    await lockOrder(tx, order.id);
+    await this.onPaid(tx, shop, order);
+    await cancelOrder(tx, order.id, this.clock.now());
   }
 
   private async update(
@@ -110,25 +131,18 @@ export class OrderIntake {
         where: { id: saved.id, cancelledAt: null },
         data: { cancelledAt: now, channelStatus: order.channelStatus },
       });
-      if (cancelled.count > 0) {
-        await cancelOrder(tx, saved.id, now);
-        await reopenSettlement(tx, saved.id);
+      if (cancelled.count === 0) return unchanged;
+      if (!saved.paidAt && order.paidAt) {
+        const updated = await this.replaceUnpaid(tx, shop, saved, order);
+        await this.paidThenCancelled(tx, shop, updated);
+        return { order: updated, changedAfterPayment: false };
       }
+      await cancelOrder(tx, saved.id, now);
+      await reopenSettlement(tx, saved.id);
       return unchanged;
     }
     if (!saved.paidAt) {
-      // Unpaid, so nothing was bought yet: the order as it is now replaces what we had.
-      await tx.orderItem.deleteMany({ where: { orderId: saved.id } });
-      const updated = await tx.order.update({
-        where: { id: saved.id },
-        data: {
-          channelStatus: order.channelStatus,
-          paidAt: this.paidAt(order),
-          buyerPaidMyr: order.buyerPaidMyr,
-          items: { create: await this.items(tx, shop, order) },
-        },
-        include: { items: true },
-      });
+      const updated = await this.replaceUnpaid(tx, shop, saved, order);
       if (order.status === 'PAID') await this.onPaid(tx, shop, updated);
       return { order: updated, changedAfterPayment: false };
     }
@@ -139,9 +153,28 @@ export class OrderIntake {
     return { order: saved, changedAfterPayment };
   }
 
-  /** A paid order without a payment time from its channel counts as paid when we heard of it. */
+  /** Unpaid, so nothing was bought yet: the order as it is now replaces what we had. */
+  private async replaceUnpaid(tx: Prisma.TransactionClient, shop: Shop, saved: Order, order: ChannelOrder) {
+    await tx.orderItem.deleteMany({ where: { orderId: saved.id } });
+    return tx.order.update({
+      where: { id: saved.id },
+      data: {
+        channelStatus: order.channelStatus,
+        paidAt: this.paidAt(order),
+        buyerPaidMyr: order.buyerPaidMyr,
+        items: { create: await this.items(tx, shop, order) },
+      },
+      include: { items: true },
+    });
+  }
+
+  /**
+   * A paid order without a payment time from its channel counts as paid when we heard of it. A
+   * cancelled one was paid if its channel says when it was: one to be paid on delivery was not.
+   */
   private paidAt(order: ChannelOrder): Date | null {
-    return order.status === 'PAID' ? (order.paidAt ?? this.clock.now()) : null;
+    if (order.status === 'PAID') return order.paidAt ?? this.clock.now();
+    return order.status === 'CANCELLED' ? order.paidAt : null;
   }
 
   /** Whether the order names a buyer other than the one we keep: not once their details are due to be deleted. */

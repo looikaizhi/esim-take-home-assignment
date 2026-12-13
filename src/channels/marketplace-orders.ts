@@ -3,6 +3,7 @@ import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { Shop } from '../generated/prisma/client.js';
 import { flagForReview } from '../orders/flag-for-review.js';
 import { OrderIntake } from '../orders/order-intake.js';
+import type { ChannelRefund } from '../refunds/channel-refund.js';
 import { ChannelRefunds } from '../refunds/channel-refunds.js';
 import { BackgroundLoop, type BackgroundJob } from '../shared/background-loop.js';
 import { Clock } from '../shared/clock.js';
@@ -49,18 +50,31 @@ export class MarketplaceOrders {
     });
   }
 
-  /** Reads the order and its refunds as they are now, and saves them. */
+  /**
+   * Reads the order and its refunds as they are now, and saves both in one transaction, so that
+   * nothing can buy a card between the two. Refunds that cannot be read hold up neither a new order
+   * nor a cancellation: the order is saved alone, and its refunds are read again later. Unless
+   * some of its items are cancelled: those are known only by their refunds, and must not be bought
+   * meanwhile, so then the order waits too.
+   */
   async sync(shop: Shop, externalOrderId: string): Promise<void> {
     const marketplace = this.marketplaces.adapterFor(shop.channel);
     const order = await marketplace.fetchOrder(shop, externalOrderId);
     if (!order) throw new Error(`Shop ${shop.code} has no order ${externalOrderId}`);
-    const { order: saved, changedAfterPayment } = await this.intake.receive(shop, order);
+    let refunds: ChannelRefund[] = [];
+    let refundsError: unknown = null;
+    try {
+      refunds = await marketplace.fetchRefunds(shop, externalOrderId);
+    } catch (error) {
+      if (order.status === 'PAID' && order.items.some((item) => item.cancelled)) throw error;
+      refundsError = error;
+    }
+    const { order: saved, changedAfterPayment } = await this.intake.receive(shop, order, (tx, saved) => this.refunds.receive(tx, saved.id, refunds));
     if (changedAfterPayment) {
       const now = order.items.map((item) => `${item.quantity} x ${item.sku}`).join(', ');
       await flagForReview(this.database, saved.id, `Changed after payment, to ${now}: nothing was bought or refunded for it`);
     }
-    // Read only now, so that failing to holds up neither a new order nor a cancellation.
-    await this.refunds.receive(saved.id, await marketplace.fetchRefunds(shop, externalOrderId));
+    if (refundsError) throw refundsError;
   }
 
   /**

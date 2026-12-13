@@ -153,7 +153,8 @@ What the order's state leads to:
 | Paid | One card per unit, each with a purchase attempt |
 | Unknown SKU | Cards are created but not bought. An admin picks the product. Other items continue. |
 | Items or quantity changed after payment | Nothing is bought or removed. `reviewNote` is set for an admin. |
-| Cancelled | Treated as a full refund ([section 9](#9-refunds)). A cancelled order never buys again. |
+| Cancelled | Treated as a full refund ([section 9](#9-refunds)). A cancelled order never buys again. One paid before it was cancelled is a paid sale, even when we first read it cancelled; cash on delivery cancelled was never paid. |
+| An item cancelled alone (Lazada) | Never bought. The order and its refunds are saved in one transaction; while its refunds cannot be read, a new order with such an item is not saved, and is read again. |
 | More than 100 eSIMs | The website's is refused (400). A platform's is kept, buys nothing, and `reviewNote` is set for an admin. |
 
 The same website order sent twice returns the first result. The same id with different content returns 409. When more requests come at once than the database has connections for, the ones that cannot start in time get 503 with `Retry-After`. Every request that changes something can be sent again: done once, it does nothing the second time.
@@ -256,7 +257,7 @@ A Buyer Refund cannot exceed what was paid for that card. The admin approves wit
 
 **Cards still in use.** A job calls `order/terminate` for stopped cards that are INUSE, including those already in use when the refund was approved. Some card types refuse (`6001`), and an unused card cannot be terminated at all. A buyer who saved the QR code could still use it, so stopped cards are checked daily, and the request to the provider asks them to void the card.
 
-**Platform cancellation** is a refund case with the id `CANCEL`, for the cards that have no refund yet. It also approves any request still open on that order. An order that was never paid is not a refund. Reading a cancelled order again changes nothing, unless a refund's total does.
+**Platform cancellation** is a refund case with the id `CANCEL`, for the cards that have no refund yet. It also approves any request still open on that order. The buyer keeps nothing of a cancelled order, whatever a refund approved before it said. An order that was never paid is not a refund. Reading a cancelled order again changes nothing, unless a refund's total does.
 
 ## 10. Profit and report
 
@@ -278,6 +279,8 @@ Shopee and Lazada Buyer Refunds reach profit only through the platform's own num
 `(buyer paid − Buyer Refunds) × (1 − fee rate) − cost of bought cards − expected cost of cards still to buy + Provider Refunds`
 
 For 30 days after a refund is approved, or after its total changes, the platform's figures may not count it yet, and such figures do not settle the order: the same as the last ones read, or more than the buyer paid less the Buyer Refunds. An order already settled after the refund is estimated again when its figures come to more than the buyer kept; figures the same as before do not undo it. A first reading from before a refund no larger than the platform's fee passes this check; the profit is then off by at most that refund, and is corrected if the figures change within the 30 days. A platform-funded voucher can make correct figures come to more than the buyer kept; such an order settles once the 30 days are over.
+
+A cancelled order's buyer keeps nothing, whatever its refunds said before ([section 9](#9-refunds)).
 
 For a website order the income rows are real from the start, so only the expected cost is estimated. Estimates are calculated on demand and never stored.
 

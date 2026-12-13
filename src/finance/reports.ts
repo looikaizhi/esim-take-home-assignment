@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { destinationRank } from '../catalog/listing-text.js';
 import type { Channel, ProductType } from '../generated/prisma/client.js';
 import { byItemId } from '../orders/card-labels.js';
-import { paidPerCard } from '../refunds/paid-per-card.js';
+import { paidPerCard, refundedInFull } from '../refunds/paid-per-card.js';
 import { Config } from '../shared/config.js';
 import { Database } from '../shared/database.js';
 import { Decimal, splitMoney } from '../shared/money.js';
@@ -119,7 +119,7 @@ function sharePerItem(order: OrderWithMoney, profit: OrderProfit): Map<string, D
     items.map((item) => item.units.reduce((total, card) => total.plus(weight(card)), new Decimal(0)));
   const prices = weigh(price);
   const afterRefunds = weigh(left);
-  const byPrice = order.shop.channel === 'WEBSITE' || afterRefunds.every((weight) => weight.isZero());
+  const byPrice = order.shop.channel === 'WEBSITE' || refundedInFull(order) || afterRefunds.every((weight) => weight.isZero());
 
   const shared = splitMoney(sum(amounts.filter((amount) => amount.cardId === null)), byPrice ? prices : afterRefunds);
   return new Map(

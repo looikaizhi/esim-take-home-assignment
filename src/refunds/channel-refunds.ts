@@ -28,19 +28,18 @@ export class ChannelRefunds {
 
   /**
    * Saves what a platform reports about an order's refunds: nothing on one that was never paid.
-   * Cancelling an order refunds every card, so after it only the totals still follow.
+   * Cancelling an order refunds every card, so after it only the totals still follow. In the
+   * transaction that saved the order, so that nothing can happen to its cards between the two.
    */
-  async receive(orderId: string, refunds: ChannelRefund[]): Promise<void> {
+  async receive(tx: Prisma.TransactionClient, orderId: string, refunds: ChannelRefund[]): Promise<void> {
     if (refunds.length === 0) return;
-    await this.database.$transaction(async (tx) => {
-      await lockOrder(tx, orderId);
-      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
-      if (!order.paidAt) return;
-      // The rejected ones first: the cards they let go may be what another one is for.
-      const rejectedFirst = [...refunds].sort((a, b) => Number(b.status === 'REJECTED') - Number(a.status === 'REJECTED'));
-      for (const refund of rejectedFirst) await this.follow(tx, order, refund);
-      await this.settleCards(tx, orderId);
-    });
+    await lockOrder(tx, orderId);
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
+    if (!order.paidAt) return;
+    // The rejected ones first: the cards they let go may be what another one is for.
+    const rejectedFirst = [...refunds].sort((a, b) => Number(b.status === 'REJECTED') - Number(a.status === 'REJECTED'));
+    for (const refund of rejectedFirst) await this.follow(tx, order, refund);
+    await this.settleCards(tx, orderId);
   }
 
   /**

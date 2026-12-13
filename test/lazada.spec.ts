@@ -1,9 +1,10 @@
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeLazada, LazadaTransaction } from '../fake-server/fake-lazada.js';
 import type { TodoEntry } from '../src/admin/api.js';
-import { lazadaSign } from '../src/channels/lazada/lazada-api.js';
+import { LazadaApi, LazadaUnreachable, lazadaSign } from '../src/channels/lazada/lazada-api.js';
+import { OrderIntake } from '../src/orders/order-intake.js';
 import { PricePublishJob } from '../src/pricing/price-publish-job.js';
 import { Secrets } from '../src/shared/secrets.js';
 import { logIn } from './support/admin.js';
@@ -289,6 +290,157 @@ describe('a cancelled Lazada order', () => {
     expect(await profit()).toEqual(['-10.22', 'settled']);
     expect(provider.calls).toHaveLength(1);
     expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`).sort()).toEqual(['Payment Fee -0.30', 'eSIM cost -9.92']);
+  });
+});
+
+describe('a Lazada order cancelled, in part or whole, before we read it', () => {
+  const ORDER = '400100200300';
+  /** Lazada's reverse orders cannot be read while `down()` says so. */
+  function reverseOrdersDown(app: LazadaApp, down: () => boolean) {
+    const api = app.app.get(LazadaApi);
+    const call = api.call.bind(api);
+    vi.spyOn(api, 'call').mockImplementation(async (...args) => {
+      if (args[1] === '/reverse/getreverseordersforseller' && down()) throw new LazadaUnreachable('Lazada is down');
+      return call(...args);
+    });
+  }
+  const bought = () => [...provider.sales.values()].map((sale) => sale.productCode);
+  const ledger = async () => (await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`).sort();
+  /** One 3-day pass at RM 14.88 and one 4-day pass at RM 17.28, the first cancelled already. */
+  function oneOfTwoCancelled(app: LazadaApp) {
+    lazada.placeOrder(LZ1, {
+      order_id: ORDER,
+      time: now(app),
+      lines: [
+        { sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 },
+        { sku: 'LZ1-CN-DAY-1GB-04D', quantity: 1, price: 17.28 },
+      ],
+    });
+    lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]);
+  }
+
+  it('buys none of a cancelled item, even while its refund cannot be read: the order waits for it', async () => {
+    const app = await connected();
+    let down = true;
+    reverseOrdersDown(app, () => down);
+    oneOfTwoCancelled(app);
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    await app.purchases();
+
+    expect([bought(), await db.order.count()]).toEqual([[], 0]);
+    expect((await db.inboundEvent.findMany()).map((e) => [e.tries, e.processedAt])).toEqual([[1, null]]); // tried again in a minute
+
+    down = false;
+    app.clock.advance(MINUTE);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    expect(bought()).toEqual([china.dayPass1Gb4Days]);
+    expect(await statuses()).toEqual(['CANCELLED', 'DELIVERED']);
+    expect(await refundsSaid()).toEqual([[`item-${lineOf(ORDER, 0)}`, 'APPROVED', '14.88']]);
+    expect(await ledger()).toEqual(['eSIM cost -11.52']); // 2.88 x 4.00
+  });
+
+  it('buys none of a cancelled item when buying starts the moment the order is saved', async () => {
+    const app = await connected();
+    const intake = app.app.get(OrderIntake);
+    const receive = intake.receive.bind(intake);
+    vi.spyOn(intake, 'receive').mockImplementation(async (...args) => {
+      const received = await receive(...args);
+      await app.purchases();
+      return received;
+    });
+    oneOfTwoCancelled(app);
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    expect(bought()).toEqual([china.dayPass1Gb4Days]);
+    expect(await statuses()).toEqual(['CANCELLED', 'DELIVERED']);
+    expect(await refundsSaid()).toEqual([[`item-${lineOf(ORDER, 0)}`, 'APPROVED', '14.88']]);
+    expect(await ledger()).toEqual(['eSIM cost -11.52']);
+  });
+
+  it('is still bought, as a refund that comes too late, when the item is cancelled after the order was saved and its refund cannot be read yet', async () => {
+    const app = await connected();
+    let down = false;
+    reverseOrdersDown(app, () => down);
+    oneOfTwoCancelled(app);
+    lazada.updateItems(LZ1, ORDER, now(app), 'pending', [lineOf(ORDER, 0)]); // not cancelled yet
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+
+    down = true;
+    await changes(app, ORDER, () => lazada.updateItems(LZ1, ORDER, now(app), 'canceled', [lineOf(ORDER, 0)]));
+    await bringEsims(app);
+    expect(bought()).toEqual([china.dayPass1Gb3Days, china.dayPass1Gb4Days]);
+    expect((await db.inboundEvent.findMany({ where: { processedAt: null } })).map((e) => e.tries)).toEqual([1]);
+
+    down = false;
+    app.clock.advance(MINUTE);
+    await app.marketplaceEvents();
+
+    expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED']);
+    expect(await refundsSaid()).toEqual([[`item-${lineOf(ORDER, 0)}`, 'APPROVED', '14.88']]);
+    expect(await ledger()).toEqual(['eSIM cost -11.52', 'eSIM cost -9.92']);
+  });
+
+  it('cancelled after payment, even while its refunds cannot be read: paid, refunded in full, nothing bought, and the fee Lazada kept', async () => {
+    const app = await connected();
+    reverseOrdersDown(app, () => true);
+    const placed = now(app);
+    lazada.placeOrder(LZ1, { order_id: ORDER, time: placed, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    app.clock.advance(MINUTE);
+    lazada.updateItems(LZ1, ORDER, now(app), 'canceled');
+    lazada.putTransaction(LZ1, ORDER, { transaction_number: 'MY1A2B3C-1', amount: '-0.30', fee_name: 'Payment Fee', transaction_type: 'Payment Fee', paid_status: 'Paid', transaction_date: malaysianDay(app.clock.now()) });
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    await app.purchases();
+    await app.settlements();
+
+    const order = await orderOf(ORDER);
+    expect([order.paidAt, order.cancelledAt, order.buyerPaidMyr?.toFixed(2)]).toEqual([new Date(placed), app.clock.now(), '14.88']);
+    expect([bought(), await statuses()]).toEqual([[], ['CANCELLED']]);
+    expect(await refundsSaid()).toEqual([['CANCEL', 'APPROVED', '14.88']]);
+    expect(await ledger()).toEqual(['Payment Fee -0.30']);
+    expect(order.settledAt).not.toBeNull();
+    const { total } = await app.reports.build(malaysianDay(new Date(placed)), malaysianDay(new Date(placed)));
+    expect([total.cards, total.refundedCards, total.profitMyr, total.estimated]).toEqual([1, 1, '-0.30', false]);
+  });
+
+  it('cancelled unpaid when we last read it, and paid before that: refunded in full, nothing bought', async () => {
+    const app = await connected();
+    const placed = now(app);
+    lazada.placeOrder(LZ1, { order_id: ORDER, time: placed, paid: false, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    expect(await statuses()).toEqual([]);
+
+    await changes(app, ORDER, () => {
+      for (const item of lazada.sellers.get(LZ1)!.orders.get(ORDER)!.items) item.payment_time = placed + 30_000;
+      lazada.updateItems(LZ1, ORDER, now(app), 'canceled');
+    });
+    await app.purchases();
+
+    expect((await orderOf(ORDER)).paidAt).toEqual(new Date(placed + 30_000));
+    expect([bought(), await statuses()]).toEqual([[], ['CANCELLED']]);
+    expect(await refundsSaid()).toEqual([['CANCEL', 'APPROVED', '14.88']]);
+    expect(await ledger()).toEqual([]);
+    const { total } = await app.reports.build(malaysianDay(new Date(placed)), malaysianDay(new Date(placed)));
+    expect([total.cards, total.refundedCards, total.profitMyr]).toEqual([1, 1, '0.00']);
+  });
+
+  it('cancelled before we read it, to be paid on delivery: it was never paid, so it has no card and no refund', async () => {
+    const app = await connected();
+    lazada.placeOrder(LZ1, { order_id: ORDER, time: now(app), lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    for (const item of lazada.sellers.get(LZ1)!.orders.get(ORDER)!.items) item.payment_time = null;
+    lazada.updateItems(LZ1, ORDER, now(app), 'canceled');
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+
+    expect((await orderOf(ORDER)).paidAt).toBeNull();
+    expect([await statuses(), await db.refundCase.count(), bought(), await ledger()]).toEqual([[], 0, [], []]);
   });
 });
 
