@@ -8,6 +8,7 @@ import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
 import { cardsOf, MINUTE, oneCard as websiteOrder, startFlow } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
+import { logIn } from './support/admin.js';
 import { paid, startMarketplace, unpaid } from './support/marketplace.js';
 import { signal } from './support/signal.js';
 
@@ -492,6 +493,26 @@ describe('which card a refund is for', () => {
 
     expect(await statuses()).toEqual(['REFUNDED', 'DELIVERED', 'DELIVERED']);
     await expect(app.channelRefunds.confirm(await caseId(), [second!.id])).rejects.toThrow(RefundRefused);
+  });
+
+  it('can be confirmed by an admin when one card is left for it, another refund being certain of the other', async () => {
+    const app = await start();
+    const admin = await logIn(app.app);
+    const two = paid();
+    await delivered(app, two);
+    await reports(app, two, [refund()]);
+    const [first, second] = await cards();
+    await admin.post(`refunds/${await caseId()}/confirm`, { cards: [first!.id] }).expect(204);
+    await reports(app, two, [refund(), refund({ externalRefundId: 'R2', status: 'APPROVED' })]);
+
+    const path = `refunds/${await caseId('R2')}`;
+    const { body } = await admin.get(path).expect(200);
+    expect([body.needs, body.choices.map((c: { cardId: string }) => c.cardId)]).toEqual(['confirm-card', [second!.id]]);
+    await admin.post(`${path}/confirm`, { cards: [second!.id] }).expect(204);
+
+    expect((await admin.get(path).expect(200)).body.needs).toBeNull();
+    expect(await statuses()).toEqual(['DELIVERED', 'REFUNDED']);
+    expect([await ledger(), provider.calls.length]).toEqual([[cost, cost], 2]);
   });
 
   it('stays, once refunded, when the platform adds a card to the refund', async () => {

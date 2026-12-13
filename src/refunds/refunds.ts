@@ -81,7 +81,7 @@ export class Refunds {
     const cards = [...paid].filter(([cardId]) => others.includes(cardId) || items.some((item) => item.esimUnitId === cardId));
     const reviewed: ReviewedCard[] = [];
     for (const [cardId, amount] of cards) {
-      const usage = await this.usage.check(cardId).catch(() => 'unclear' as const);
+      const usage = await this.usage.check(cardId).catch(() => this.usage.recorded(cardId));
       const paidMyr = amount.toFixed(2);
       reviewed.push({ cardId, usage, paidMyr, defaultMyr: usage === 'unused' ? paidMyr : null });
     }

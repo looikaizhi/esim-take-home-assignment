@@ -485,6 +485,36 @@ describe('how much the buyer gets back', () => {
     expect([await statuses(), await ledger()]).toEqual([['DELIVERED'], [cost]]);
   });
 
+  it.each([
+    ['does not know the card', async () => null],
+    ['cannot be asked', async () => Promise.reject(new Error('Provider unreachable'))],
+  ])('is for a used card still, when the provider told us of its use and now %s', async (_, answer) => {
+    const app = await startFlow(provider);
+    const { orderPage, ids } = await delivered(app, oneCard);
+    const key = provider.calls[0]!.idempotencyKey;
+    await app.notify(provider.orderStatusWebhook(key, 'INUSE', app.clock.now().toISOString()));
+    const refund = await ask(app, orderPage, ids);
+    vi.spyOn(provider, 'findOrder').mockImplementation(answer);
+
+    const [reviewed] = await app.refunds.review(refund);
+    expect(reviewed).toMatchObject({ usage: 'used', defaultMyr: null });
+    await app.refunds.approve(refund, { seen: { [ids[0]!]: reviewed!.usage }, amounts: { [ids[0]!]: '5.00' } });
+
+    expect([await statuses(), await ledger()]).toEqual([['REFUNDED'], [buyerRefund('5.00'), cost]]);
+  });
+
+  it('is not the whole price by default when the provider told us the card was not installed, and now does not know it', async () => {
+    const app = await startFlow(provider);
+    const { orderPage, ids } = await delivered(app, oneCard);
+    const key = provider.calls[0]!.idempotencyKey;
+    await app.notify(provider.orderStatusWebhook(key, 'NOTACTIVE', app.clock.now().toISOString()));
+    await app.notify(provider.profileWebhook(key, 'nodownload', app.clock.now().toISOString())); // as unused as it gets
+    const refund = await ask(app, orderPage, ids);
+    vi.spyOn(provider, 'findOrder').mockResolvedValue(null);
+
+    expect(await app.refunds.review(refund)).toEqual([{ cardId: ids[0], usage: 'unclear', paidMyr: '14.88', defaultMyr: null }]);
+  });
+
   it('is for an admin to say when the provider cannot tell', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, oneCard);

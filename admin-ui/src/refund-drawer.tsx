@@ -289,10 +289,13 @@ function Choice({ refund, usage, reload }: { refund: RefundDetail; usage: Review
   return (
     <section>
       <Typography.Title level={5} style={{ marginTop: 0 }}>
-        Which {count === 1 ? 'one' : `${count}`} of these {refund.choices.length}?
+        {refund.choices.length === count ? 'Confirm the eSIM' : `Which ${count === 1 ? 'one' : `${count}`} of these ${refund.choices.length}?`}
       </Typography.Title>
       <Typography.Paragraph type="secondary">
-        {channels[refund.order.channel]} does not say. Ask the buyer if you are not sure: the one you confirm stops for good
+        {refund.choices.length === count
+          ? `No other eSIM of this plan can be the one ${channels[refund.order.channel]} refunded: the other is another refund's.`
+          : `${channels[refund.order.channel]} does not say. Ask the buyer if you are not sure:`}{' '}
+        the one you confirm stops for good
         {refund.status === 'APPROVED' ? ' at once.' : ' when the refund is approved. You can still change it until then.'}
       </Typography.Paragraph>
       <Checkbox.Group className="choice-list" value={picked} onChange={(values) => setPicked(count === 1 ? values.slice(-1) : values)}>

@@ -81,7 +81,10 @@ export interface RefundDetail {
    * approved it, and an admin says which card it was for.
    */
   needs: 'decide' | 'seller-center' | 'confirm-card' | null;
-  /** The cards an admin can pick instead of those above; empty when there is nothing to pick. */
+  /**
+   * The cards an admin can pick from: more than the refund is for, or, while it must be confirmed,
+   * the one there is. Empty when there is nothing to pick or confirm.
+   */
   choices: { cardId: string; label: string; sku: string; plan: string; status: UnitStatus }[];
 }
 

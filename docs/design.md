@@ -241,7 +241,7 @@ The message says which card it is ("Card 1 of 3", counted across the same SKU in
 
 **Who approves.** Shopee and Lazada refunds are decided in their seller centers, and we follow the result. Website refunds are decided in our admin pages. An admin can also open one, for example when we cannot supply the eSIM.
 
-**Once per card.** A Lazada order item is one card, and is refunded at most once: the platform reports its items and its reverse order lines apart, in any order, so a refunded item is one refund of its own that carries on the request it answers.
+**Once per card.** A Lazada order item is one card, and is refunded at most once: the platform reports its items and its reverse order lines apart, in any order, so a refunded item is one refund of its own that carries on the request it answers. That request read again in an older answer finds this refund, and holds nothing more; one saved apart before the refund was known ends, and lets its card go.
 
 **Which card.** On the website, the buyer picks. On Shopee and Lazada, an admin picks, because the platform only reports a quantity. Until then the system holds the card that costs us least (not bought, then not delivered, then unused). With no choice to make, it picks by itself. **Nothing is terminated or hidden for good until the card is confirmed.**
 
@@ -252,6 +252,8 @@ The message says which card it is ("Card 1 of 3", counted across the same SKU in
 | Not installed | Unused | Full by default |
 | Installed, never connected, or status unknown | Unclear | Admin types the amount |
 | Connected (ACTIVATED, INUSE, USED) | Used | Admin types the amount |
+
+When the provider does not know a card, or cannot be asked, a use it told us of before still counts: the admin is not asked to look again for a use the system already knows of. Nothing else it told us before is taken as certain.
 
 A Buyer Refund cannot exceed what was paid for that card. The admin approves with the usage they saw; if a card has been used since, which is checked again under the order lock, the approval is refused and they look again. A notice of use that arrives while the provider is being asked counts over its answer. Statuses come with the provider's time, and of two with the same time the one that says the card was used more stands: a use is never hidden by a status that did not see it.
 
@@ -343,7 +345,7 @@ interface MarketplaceAdapter { // Shopee and Lazada
 
 - **Shop tokens** are encrypted with AES-256-GCM (`node:crypto`). The key comes from an environment variable, and `keyVersion` allows rotation. Production should use a KMS. Lazada requires encryption at rest.
 - **Token refresh** runs under a lock on the credential row, checks again after getting it, and uses a 30-second transaction with a 10-second HTTP timeout. If the platform refuses it, the shop becomes `NEEDS_REAUTH`; if the platform cannot be reached, it is tried again later.
-- **Buyer details** live in `OrderBuyerPii`, encrypted, and are deleted 90 days after the order was placed, as first saved. Both platforms set 90 days as the maximum. An order reported again after that does not bring them back, and a website order refused for different content keeps none of its own. Region and repeat-buyer flags stay, since they identify nobody.
+- **Buyer details** live in `OrderBuyerPii`, encrypted, and are deleted 90 days after the order was placed, as first saved. Both platforms set 90 days as the maximum. An order reported again after that does not bring them back, and a website order refused for different content keeps none of its own. Region and repeat-buyer flags stay, since they identify nobody. A buyer's orders in a shop are ordered by when they were paid: the first is a new buyer's, and every other a repeat; an earlier order that arrives later changes the later ones.
 - **Admin pages** have one account with its password in an environment variable, and a signed, HTTP-only, same-site cookie.
 - **Website API** needs a key known only to the website's server. The buyer's order page uses a random token, not the order number.
 - **Logs** contain ids only: no tokens, buyer details or QR codes.

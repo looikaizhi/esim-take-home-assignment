@@ -185,25 +185,41 @@ export class OrderIntake {
   }
 
   /**
-   * The buyer's region, whether they bought from this shop before, and their details, encrypted:
-   * once, when they first arrive. A platform can hide them until the order is paid. Not once the
-   * order was placed 90 days ago, as they would be deleted already: an order reported again then
-   * does not bring them back.
+   * The buyer's region, and their details, encrypted: once, when they first arrive. A platform can
+   * hide them until the order is paid. Not once the order was placed 90 days ago, as they would be
+   * deleted already: an order reported again then does not bring them back.
    */
   private async keepBuyerDetails(tx: Prisma.TransactionClient, shop: Shop, saved: Order, order: ChannelOrder) {
     if (!order.buyer || (await tx.orderBuyerPii.count({ where: { orderId: saved.id } })) > 0) return;
     if (purgeAfter(saved.placedAt) <= this.clock.now()) return;
     const buyerIdHash = this.secrets.hashBuyerId(shop.channel, order.buyer.id);
-    const earlier = await tx.orderBuyerPii.count({
-      where: { buyerIdHash, orderId: { not: saved.id }, order: { shopId: shop.id, paidAt: { not: null } } },
-    });
     await tx.order.update({
       where: { id: saved.id },
-      data: {
-        buyerRegion: order.buyer.region,
-        isRepeatBuyer: earlier > 0,
-        buyerPii: { create: this.sealed(order.buyer, buyerIdHash, saved.placedAt) },
-      },
+      data: { buyerRegion: order.buyer.region, buyerPii: { create: this.sealed(order.buyer, buyerIdHash, saved.placedAt) } },
+    });
+    await this.markRepeatBuyers(tx, shop, saved.id);
+  }
+
+  /**
+   * Whether this order's buyer bought from this shop before: paid another order earlier, by
+   * payment time, or at all while this one is unpaid. As an earlier sale can arrive after a later
+   * one, a later order of theirs becomes a repeat buyer's too. Never the other way: an order whose
+   * earlier ones had their buyer details deleted is still a repeat buyer's.
+   */
+  private async markRepeatBuyers(tx: Prisma.TransactionClient, shop: Shop, orderId: string) {
+    const kept = await tx.orderBuyerPii.findUnique({ where: { orderId }, select: { buyerIdHash: true, order: { select: { paidAt: true } } } });
+    if (!kept?.buyerIdHash) return;
+    const paidAt = kept.order.paidAt;
+    const buyers = { shopId: shop.id, id: { not: orderId }, buyerPii: { buyerIdHash: kept.buyerIdHash } };
+    const before = paidAt
+      ? { OR: [{ paidAt: { lt: paidAt } }, { paidAt, id: { lt: orderId } }] }
+      : { paidAt: { not: null } };
+    const repeat = (await tx.order.count({ where: { ...buyers, ...before } })) > 0;
+    await tx.order.update({ where: { id: orderId }, data: { isRepeatBuyer: repeat } });
+    if (!paidAt) return;
+    await tx.order.updateMany({
+      where: { ...buyers, isRepeatBuyer: false, OR: [{ paidAt: { gt: paidAt } }, { paidAt, id: { gt: orderId } }, { paidAt: null }] },
+      data: { isRepeatBuyer: true },
     });
   }
 
@@ -228,6 +244,7 @@ export class OrderIntake {
    * more eSIMs than an order may have gets none, for an admin to look at.
    */
   private async onPaid(tx: Prisma.TransactionClient, shop: Shop, order: Order & { items: OrderItem[] }): Promise<void> {
+    await this.markRepeatBuyers(tx, shop, order.id);
     const count = cardCount(order.items);
     if (count > MAX_CARDS_PER_ORDER) {
       await flagForReview(tx, order.id, `It has ${count} eSIMs, more than the ${MAX_CARDS_PER_ORDER} an order may have: none is bought`);

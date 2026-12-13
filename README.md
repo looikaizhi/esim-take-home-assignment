@@ -428,6 +428,7 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 - **Sending the eSIM in the chat and marking an order shipped are stubs** on Shopee and Lazada, as agreed: they log ids only. So is Lazada's `DeliverDigital`, which a real Lazada order needs before it counts as settled.
 - **All 570 products are sold.** The assignment allows dropping some, but none breaks a limit. Hong Kong & Macau's 30 "Unlimited" products are sold as the 100GB a day their name and allowance say.
 - **The provider's arrays are signed with their index as a key**, as above.
+- **A provider product code always means the same plan.** The provider's documents call `productCode` unique and unchangeable, so a listed option keeps its product: one whose destination, days or data changed under the same code would sell as before.
 - What could not be checked without real accounts is listed under [Shopee](#shopee) and [Lazada](#lazada).
 
 ## With more time

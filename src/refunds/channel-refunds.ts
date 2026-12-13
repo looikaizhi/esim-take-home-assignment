@@ -100,7 +100,15 @@ export class ChannelRefunds {
   private async follow(tx: Prisma.TransactionClient, order: OrderWithItems, refund: ChannelRefund): Promise<void> {
     const now = this.clock.now();
     const where = { orderId: order.id, externalRefundId: refund.externalRefundId };
-    const saved = (await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } })) ?? (await this.renameReplaced(tx, order.id, refund));
+    const found = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: where } });
+    // A request read in an older answer, which the platform has since answered as another refund: that one is it.
+    const answered = { orderId: order.id, replacedRefundId: refund.externalRefundId };
+    if (!found && (await tx.refundCase.findUnique({ where: { orderId_replacedRefundId: answered } }))) return;
+    if (found && refund.replaces) {
+      if (found.replacedRefundId === null) await tx.refundCase.update({ where: { id: found.id }, data: { replacedRefundId: refund.replaces } });
+      await this.endReplaced(tx, order.id, found.id, refund.replaces, refund.externalRefundId, now);
+    }
+    const saved = found ?? (await this.renameReplaced(tx, order.id, refund));
     // A platform that leaves the total out has not changed it.
     const total = refund.totalMyr ?? saved?.buyerRefundMyr ?? null;
     const said = { status: refund.status, reason: refund.reason, buyerRefundMyr: total };
@@ -116,7 +124,9 @@ export class ChannelRefunds {
     if (refund.status === 'APPROVED' && (saved?.status !== 'APPROVED' || approvedTotalChanged)) await reopenSettlement(tx, order.id);
     if (!saved) {
       const decidedAt = refund.status === 'REQUESTED' ? null : now;
-      const { id } = await tx.refundCase.create({ data: { ...where, ...said, requestedAt: refund.requestedAt, decidedAt } });
+      const { id } = await tx.refundCase.create({
+        data: { ...where, ...said, replacedRefundId: refund.replaces ?? null, requestedAt: refund.requestedAt, decidedAt },
+      });
       if (refund.status !== 'REJECTED') await this.hold(tx, order, id, refund, false);
       return;
     }
@@ -138,7 +148,30 @@ export class ChannelRefunds {
     if (!refund.replaces) return null;
     const earlier = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: { orderId, externalRefundId: refund.replaces } } });
     if (!earlier) return null;
-    return tx.refundCase.update({ where: { id: earlier.id }, data: { externalRefundId: refund.externalRefundId } });
+    return tx.refundCase.update({ where: { id: earlier.id }, data: { externalRefundId: refund.externalRefundId, replacedRefundId: refund.replaces } });
+  }
+
+  /**
+   * The request this refund carries on, saved apart while still open, as when this refund came
+   * first: it has its answer, and lets go of the card it holds. A card an admin confirmed for it
+   * is the one this refund is for: it takes that card, and lets go of the one it guessed.
+   */
+  private async endReplaced(tx: Prisma.TransactionClient, orderId: string, refundId: string, replaces: string, answeredAs: string, now: Date) {
+    const earlier = await tx.refundCase.findUnique({ where: { orderId_externalRefundId: { orderId, externalRefundId: replaces } } });
+    if (!earlier || earlier.id === refundId || earlier.status !== 'REQUESTED') return;
+    const confirmed = await tx.refundItem.findMany({ where: { refundCaseId: earlier.id, ...active, pickedAt: { not: null } } });
+    if (confirmed.length > 0) {
+      // A Lazada request and its item refund are each for one card.
+      const guessed = { refundCaseId: refundId, ...active, pickedAt: null };
+      await releaseCards(tx, guessed, now);
+      await tx.refundItem.deleteMany({ where: guessed });
+      await tx.refundItem.updateMany({ where: { id: { in: confirmed.map((item) => item.id) } }, data: { refundCaseId: refundId } });
+    }
+    const ended = await tx.refundCase.updateMany({
+      where: { id: earlier.id, status: 'REQUESTED' },
+      data: { status: 'REJECTED', reason: `Refunded once, as ${answeredAs}`, decidedAt: now },
+    });
+    if (ended.count > 0) await releaseCards(tx, { refundCaseId: earlier.id }, now);
   }
 
   /**

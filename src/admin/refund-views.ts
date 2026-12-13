@@ -78,7 +78,8 @@ export async function refundDetails(tx: Prisma.TransactionClient, refunds: Refun
         };
       }),
       needs,
-      choices: platform && open && choices.length > own.length ? choices : [],
+      // To pick from when there is more than one, and to confirm the one there is when it must be.
+      choices: platform && open && (choices.length > own.length || needs === 'confirm-card') ? choices : [],
     };
   });
 }

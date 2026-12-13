@@ -437,6 +437,64 @@ describe("buyers' details", () => {
     for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
   });
 
+  it('say a buyer bought before by when each order was paid, even when an earlier one arrives later', async () => {
+    const app = await start();
+    const later = paid({ externalOrderId: '260115LATE', placedAt: new Date('2026-01-15T03:58:00Z'), paidAt: new Date('2026-01-15T03:59:00Z') });
+    const earlier = paid({ externalOrderId: '260110EARLY', placedAt: new Date('2026-01-10T03:58:00Z'), paidAt: new Date('2026-01-10T03:59:00Z') });
+    await app.platformHas('SP1', later);
+    await app.pushed('SP1', later.externalOrderId);
+    await app.platformHas('SP1', earlier);
+    await app.pushed('SP1', earlier.externalOrderId);
+    await app.purchases();
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+
+    expect((await db.order.findMany({ orderBy: { paidAt: 'asc' } })).map((o) => [o.externalOrderId, o.isRepeatBuyer])).toEqual([
+      ['260110EARLY', false],
+      ['260115LATE', true],
+    ]);
+    expect([provider.calls.length, await db.financeEntry.count({ where: { label: 'eSIM cost' } })]).toEqual([4, 4]);
+  });
+
+  it('say so by payment time when an earlier order arrives unpaid, and its payment, earlier than the other, comes later', async () => {
+    const app = await start();
+    const later = paid({ externalOrderId: '260115LATE' });
+    const earlier = paid({ externalOrderId: '260110EARLY', placedAt: new Date('2026-01-10T03:58:00Z'), paidAt: new Date('2026-01-10T03:59:00Z') });
+    await app.platformHas('SP1', later);
+    await app.pushed('SP1', later.externalOrderId);
+    await app.platformHas('SP1', { ...earlier, status: 'UNPAID', channelStatus: 'UNPAID', paidAt: null });
+    await app.pushed('SP1', earlier.externalOrderId);
+    const flags = async () => (await db.order.findMany({ orderBy: { externalOrderId: 'asc' } })).map((o) => [o.externalOrderId, o.isRepeatBuyer]);
+    expect(await flags()).toEqual([['260110EARLY', true], ['260115LATE', false]]); // so far, the paid one came first
+
+    await app.platformHas('SP1', earlier);
+    await app.pushed('SP1', earlier.externalOrderId);
+
+    expect(await flags()).toEqual([['260110EARLY', false], ['260115LATE', true]]);
+  });
+
+  it('say a buyer bought before even when the details of their first order were deleted', async () => {
+    const app = await start();
+    const order = (id: string, day: number) => {
+      const at = new Date(Date.UTC(2026, 0, 15 + day, 3, 59));
+      return paid({ externalOrderId: id, placedAt: at, paidAt: at });
+    };
+    for (const [id, day] of [['A', 0], ['B', 30]] as const) {
+      app.clock.advance(day * DAY);
+      await app.platformHas('SP1', order(id, day));
+      await app.pushed('SP1', id);
+    }
+    app.clock.advance(70 * DAY); // day 100: A's details are deleted
+    await app.purgeBuyerDetails();
+    await app.platformHas('SP1', order('C', 100));
+    await app.pushed('SP1', 'C');
+
+    expect((await db.order.findMany({ orderBy: { externalOrderId: 'asc' } })).map((o) => [o.externalOrderId, o.isRepeatBuyer])).toEqual([
+      ['A', false],
+      ['B', true],
+      ['C', true],
+    ]);
+  });
+
   it('are kept when they first arrive with the payment', async () => {
     const app = await start();
     await app.platformHas('SP1', unpaid({ buyer: null })); // hidden until paid

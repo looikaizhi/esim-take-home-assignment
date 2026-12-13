@@ -264,9 +264,11 @@ model RefundCase {
   requestedAt      DateTime
   decidedAt        DateTime?
   totalChangedAt   DateTime? // when the total of an approved refund last changed: the platform's money may follow later
+  replacedRefundId String? // the platform's request this refund carries on (Lazada), so that an older reading of it finds this one; not kept for refunds saved before it was
   items            RefundItem[]
 
   @@unique([orderId, externalRefundId])
+  @@unique([orderId, replacedRefundId])
 }
 
 model RefundItem {

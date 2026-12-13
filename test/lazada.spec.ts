@@ -865,6 +865,64 @@ describe('Lazada refunds and money', () => {
     expect((await orderOf(ORDER)).reviewNote).toBeNull();
   });
 
+  it('holds one card for a request Lazada refunded, even when an older answer shows it open again', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488), 10);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10); // read from a copy not updated yet
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488), 10);
+
+    expect(await refundsSaid()).toEqual([[`item-${lineOf(ORDER)}`, 'APPROVED', '14.88']]);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect([await statuses(), provider.calls.length]).toEqual([['DELIVERED', 'DELIVERED'], 2]); // which card is for an admin to say
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92', 'eSIM cost -9.92']);
+  });
+
+  it('lets go of the card of a request saved apart, once it reads that the item refund answered it', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10);
+    // The item is taken back while its reverse order is missing from Lazada's answer for a while.
+    await changes(app, ORDER, () => {
+      lazada.sellers.get(LZ1)!.reverses.delete('RV1');
+      lazada.updateItems(LZ1, ORDER, now(app), 'returned', [lineOf(ORDER)]);
+    });
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(2);
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488), 10);
+
+    expect(await refundsSaid()).toEqual([
+      ['RL1', 'REJECTED', '14.88'],
+      [`item-${lineOf(ORDER)}`, 'APPROVED', '14.88'],
+    ]);
+    expect((await db.refundCase.findFirstOrThrow({ where: { externalRefundId: 'RL1' } })).reason).toBe(`Refunded once, as item-${lineOf(ORDER)}`);
+    expect(await db.refundItem.count({ where: { activeUnitId: { not: null } } })).toBe(1);
+    expect([provider.calls.length, (await db.financeEntry.findMany()).map((e) => e.label)]).toEqual([2, ['eSIM cost', 'eSIM cost']]);
+  });
+
+  it('keeps the card an admin confirmed for a request saved apart, once it reads that the item refund answered it', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 2, price: 14.88 }]);
+    await bringEsims(app);
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_INIT', 1488), 10);
+    const [first, second] = await cardsOf(db);
+    await app.admin.post(`refunds/${(await db.refundCase.findFirstOrThrow()).id}/confirm`, { cards: [second!.id] }).expect(204);
+    await changes(app, ORDER, () => {
+      lazada.sellers.get(LZ1)!.reverses.delete('RV1');
+      lazada.updateItems(LZ1, ORDER, now(app), 'returned', [lineOf(ORDER)]);
+    });
+
+    await changes(app, ORDER, () => reverse(app, 'ONLY_REFUND', 'REFUND_SUCCESS', 1488), 10);
+
+    const item = await db.refundCase.findFirstOrThrow({ where: { externalRefundId: `item-${lineOf(ORDER)}` }, include: { items: { where: { activeUnitId: { not: null } } } } });
+    expect(item.items.map((i) => [i.esimUnitId, i.pickedAt !== null])).toEqual([[second!.id, true]]);
+    expect((await cardsOf(db)).map((c) => [c.id, c.status])).toEqual([[first!.id, 'DELIVERED'], [second!.id, 'REFUNDED']]);
+  });
+
   it('shares the money by what was paid for each item, so a voucher on one item counts for its own plan', async () => {
     const app = await connected();
     await db.providerProduct.updateMany({ data: { netPriceUsd: '10.00' } });
