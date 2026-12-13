@@ -69,6 +69,7 @@ model Shop {
   name           String
   externalShopId String?
   lastPolledAt   DateTime?
+  pollFrom       DateTime? // where polls start until one succeeds
   credential     ShopCredential?
   listings       Listing[]
   orders         Order[]
@@ -149,6 +150,7 @@ model Order {
   cancelledAt     DateTime?
   shippedAt       DateTime?
   settledAt       DateTime? // the channel has reported all of its money
+  settlementReadAt DateTime? // the channel's money was last read
   buyerPaidMyr    Decimal?       @db.Decimal(12, 2)
   buyerRegion     String?
   isRepeatBuyer   Boolean        @default(false)

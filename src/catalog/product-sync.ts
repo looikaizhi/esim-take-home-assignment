@@ -18,16 +18,20 @@ export class ProductSync {
   ) {}
 
   /**
-   * Reads every page first: a list that fails halfway changes nothing, so a failed page can never
-   * take products off sale. Then costs are updated, a product the provider no longer sells goes
-   * out of stock (its listing stays), and one that is back returns. New products are listed even
-   * where a listing's prices would then break its channel's limit: that listing alone stops
-   * publishing, and the admin is told.
+   * Reads every page first: a list that fails halfway, or lists a product twice, changes nothing,
+   * so a failed page can never take products off sale. Then costs are updated, a product the
+   * provider no longer sells goes out of stock (its listing stays), and one that is back returns.
+   * New products are listed even where a listing's prices would then break its channel's limit:
+   * that listing alone stops publishing, and the admin is told.
    */
   async run(): Promise<void> {
     const products = await this.provider.listProducts();
     // Taken at its word, an empty list would take every product off sale.
     if (products.length === 0) throw new Error('The provider listed no product: nothing was changed');
+    // As many rows as it said, one of them twice: another is missing, and would go off sale.
+    if (new Set(products.map((p) => p.productCode)).size !== products.length) {
+      throw new Error('The provider listed a product twice, so another may be missing: nothing was changed');
+    }
     await this.database.$transaction(
       async (tx) => {
         for (const { productCode, ...product } of products) {

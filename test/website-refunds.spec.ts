@@ -607,19 +607,43 @@ describe('a refunded card that is used', () => {
     expect(provider.lookups).toHaveLength(before + 1); // ended: nothing left to watch
   });
 
-  it('is looked up again an hour after the provider could not be asked, which then holds nothing up', async () => {
+  it('goes on past a card the provider cannot answer about, which holds up no other, and is asked about again the next day', async () => {
     const app = await startFlow(provider);
     const { orderPage, ids } = await delivered(app, twoCards);
     await app.approveRefund(await ask(app, orderPage, ids));
     const before = provider.lookups.length;
-    provider.lookupScript.push(async () => Promise.reject(new Error('Provider unreachable')));
+    const [first] = (await db.providerOrder.findMany({ orderBy: { esimUnitId: 'asc' } })).map((a) => a.channelOrderNo);
+    const findOrder = provider.findOrder.bind(provider);
+    vi.spyOn(provider, 'findOrder').mockImplementation(async (no) => (no === first ? Promise.reject(new Error('Bad record')) : findOrder(no)));
 
     await app.stoppedCards();
-    expect(provider.lookups).toHaveLength(before + 1); // it did not go on to wait for the second card
+    expect(provider.lookups.slice(before)).toHaveLength(1); // the second one, past the first
     app.clock.advance(60 * MINUTE);
     await app.stoppedCards();
+    expect(provider.lookups.slice(before)).toHaveLength(1); // one card alone is no outage: tomorrow
 
-    expect(provider.lookups).toHaveLength(before + 3);
+    app.clock.advance(DAY);
+    await app.stoppedCards();
+    expect(vi.mocked(provider.findOrder).mock.calls.map(([no]) => no === first)).toEqual([true, false, true, false]);
+  });
+
+  it('stops after 3 cards in a row the provider cannot answer about, and goes on after them an hour later', async () => {
+    const app = await startFlow(provider);
+    const fourCards = { ...oneCard, orderId: 'W2003', totalPaidMyr: '59.52', items: [{ ...oneCard.items[0]!, quantity: 4 }] };
+    const { orderPage, ids } = await delivered(app, fourCards);
+    await app.approveRefund(await ask(app, orderPage, ids));
+    const asked = vi.spyOn(provider, 'findOrder').mockRejectedValue(new Error('Provider unreachable'));
+
+    await app.stoppedCards();
+    expect(asked).toHaveBeenCalledTimes(3); // the provider is down: the fourth waits
+    app.clock.advance(59 * MINUTE);
+    await app.stoppedCards();
+    expect(asked).toHaveBeenCalledTimes(3);
+    app.clock.advance(MINUTE);
+    await app.stoppedCards();
+
+    expect(asked).toHaveBeenCalledTimes(4); // the fourth, after the three
+    expect(new Set(asked.mock.calls.map(([no]) => no)).size).toBe(4);
   });
 
   it('is left to an admin when the provider cannot end this type of card (6001)', async () => {

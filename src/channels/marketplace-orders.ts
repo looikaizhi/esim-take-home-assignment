@@ -61,6 +61,8 @@ export class MarketplaceOrders {
     const marketplace = this.marketplaces.adapterFor(shop.channel);
     const order = await marketplace.fetchOrder(shop, externalOrderId);
     if (!order) throw new Error(`Shop ${shop.code} has no order ${externalOrderId}`);
+    // A paid order always has items: read without them, it is read again rather than kept as paid for nothing.
+    if (order.status === 'PAID' && order.items.length === 0) throw new Error(`Order ${externalOrderId} of shop ${shop.code} came without its items`);
     let refunds: ChannelRefund[] = [];
     let refundsError: unknown = null;
     try {
@@ -79,13 +81,14 @@ export class MarketplaceOrders {
 
   /**
    * Asks the shop for orders changed since 10 minutes before its last successful poll, so that
-   * a stopped server catches up by itself. Polls a shop at most every 10 minutes. An order it
-   * cannot read now is stored to be tried again, like a push, and the others go on.
+   * a stopped server catches up by itself; before its first, since 10 minutes before the first
+   * try. Polls a shop at most every 10 minutes. An order it cannot read now is stored to be tried
+   * again, like a push, and the others go on.
    */
   async poll(shop: Shop): Promise<void> {
     const now = this.clock.now();
     if (shop.lastPolledAt && now.getTime() - shop.lastPolledAt.getTime() < POLL_EVERY_MS) return;
-    const from = new Date((shop.lastPolledAt ?? now).getTime() - OVERLAP_MS);
+    const from = shop.lastPolledAt ? new Date(shop.lastPolledAt.getTime() - OVERLAP_MS) : await this.firstPollFrom(shop, now);
     const changed = await this.marketplaces.adapterFor(shop.channel).listUpdatedOrders(shop, from, now);
     for (const externalOrderId of changed) {
       try {
@@ -95,6 +98,12 @@ export class MarketplaceOrders {
       }
     }
     await this.database.shop.update({ where: { id: shop.id }, data: { lastPolledAt: now } });
+  }
+
+  /** Where polls start until one succeeds: kept from the first try, so that failing ones lose nothing. */
+  private async firstPollFrom(shop: Shop, now: Date): Promise<Date> {
+    await this.database.shop.updateMany({ where: { id: shop.id, pollFrom: null }, data: { pollFrom: new Date(now.getTime() - OVERLAP_MS) } });
+    return (await this.database.shop.findUniqueOrThrow({ where: { id: shop.id } })).pollFrom!;
   }
 }
 

@@ -20,7 +20,8 @@ const BATCH = 20;
 /**
  * Once a day, reads the platform's money for every paid Shopee and Lazada order that is not
  * settled, or whose refund was approved, or its total changed, in the last 30 days: a platform
- * corrects its figures after a refund.
+ * corrects its figures after a refund. And once more after those 30 days, for a correction made
+ * after the last reading within them; until that reading succeeds, for up to 30 days more.
  */
 @Injectable()
 export class SettlementJob implements BackgroundJob, OnModuleInit {
@@ -64,16 +65,30 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
   }
 
   private async due(): Promise<string[]> {
+    const now = this.clock.now().getTime();
     const orders = await this.database.order.findMany({
       where: {
         paidAt: { not: null },
         shop: { channel: { in: ['SHOPEE', 'LAZADA'] } },
-        OR: [{ settledAt: null }, { refundCases: { some: this.lately() } }],
+        OR: [{ settledAt: null }, { refundCases: { some: this.changedWithin(2 * CORRECTED_WITHIN) } }],
       },
       orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
-      select: { id: true },
+      select: {
+        id: true,
+        settledAt: true,
+        settlementReadAt: true,
+        refundCases: { where: { status: 'APPROVED' }, select: { decidedAt: true, totalChangedAt: true } },
+      },
     });
-    return orders.map((order) => order.id);
+    return orders
+      .filter((order) => {
+        if (!order.settledAt) return true;
+        const changed = Math.max(...order.refundCases.map((r) => Math.max(r.decidedAt?.getTime() ?? 0, r.totalChangedAt?.getTime() ?? 0)));
+        const doubtEnds = changed + CORRECTED_WITHIN;
+        // Within the 30 days; or after them, until it has been read since they ended.
+        return now < doubtEnds || (order.settlementReadAt?.getTime() ?? 0) < doubtEnds;
+      })
+      .map((order) => order.id);
   }
 
   private async read(orderId: string): Promise<void> {
@@ -86,7 +101,12 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
 
   /** Refunds whose effect a platform may not have reported yet: approved, or their total changed, lately. */
   private lately() {
-    const since = new Date(this.clock.now().getTime() - CORRECTED_WITHIN);
+    return this.changedWithin(CORRECTED_WITHIN);
+  }
+
+  /** Refunds approved, or whose total changed, within this long. */
+  private changedWithin(ms: number) {
+    const since = new Date(this.clock.now().getTime() - ms);
     return { status: 'APPROVED', OR: [{ decidedAt: { gt: since } }, { totalChangedAt: { gt: since } }] } satisfies Prisma.RefundCaseWhereInput;
   }
 
@@ -125,7 +145,7 @@ export class SettlementJob implements BackgroundJob, OnModuleInit {
       }
       await tx.order.update({
         where: { id: orderId },
-        data: { settledAt: settles ? (settledAt ?? this.clock.now()) : null },
+        data: { settledAt: settles ? (settledAt ?? this.clock.now()) : null, settlementReadAt: this.clock.now() },
       });
     });
   }

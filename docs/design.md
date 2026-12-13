@@ -130,7 +130,7 @@ Prices go out one listing per call, so a half-finished update cannot break the 7
 
 The pushes of one listing, its prices and its stock, go one at a time, each planned once the one before is answered. Two admins, or an admin and the job, can otherwise leave `publishedPriceMyr` at an older price than the platform's, or the platform at an older price than `publishedPriceMyr`; the job would never notice the second. The queue is in memory, which holds because there is one process. Not covered: a push we gave up on after its timeout that the platform still applies later; that would need reading the platform's prices back.
 
-**Product sync** runs daily. If the provider stops selling a product, its variations go out of stock and the listing stays. Products are marked inactive only after every page has been read successfully.
+**Product sync** runs daily. If the provider stops selling a product, its variations go out of stock and the listing stays. Products are marked inactive only after every page has been read successfully, and no product is listed twice: pages that shifted while they were read can repeat one and leave another out.
 
 ## 6. Order intake
 
@@ -143,7 +143,9 @@ No webhook is guaranteed to arrive: Lazada stops after 12 retries, and pushes st
 
 1. Check the signature on the raw body, store the event, then reply. If storing fails we do not reply with success, so the sender retries.
 2. The event only says that something changed. We fetch the current order, so a late or out-of-order message cannot apply old data.
-3. The poll window starts 10 minutes before the last successful poll, so a stopped server catches up by itself.
+3. The poll window starts 10 minutes before the last successful poll, so a stopped server catches up by itself; until a poll of a shop first succeeds, 10 minutes before its first try. A Lazada list that gets shorter while its pages are read is read again, up to 3 times, and every reading counts.
+4. A paid order read without its items is read again, not kept.
+5. An event an admin ignores or retries while it is being handled stays as the admin left it.
 
 What the order's state leads to:
 
@@ -255,7 +257,7 @@ A Buyer Refund cannot exceed what was paid for that card. The admin approves wit
 
 **Provider Refund.** The provider has no refund API. The refund page tracks each card as *not requested*, *waiting* or *recorded*, and lists the order numbers and ICCIDs to send to the provider. The amount is in USD and converts at the rate of the original cost. "Not recorded" and "0" are different.
 
-**Cards still in use.** A job calls `order/terminate` for stopped cards that are INUSE, including those already in use when the refund was approved. Some card types refuse (`6001`), and an unused card cannot be terminated at all. A buyer who saved the QR code could still use it, so stopped cards are checked daily, and the request to the provider asks them to void the card.
+**Cards still in use.** A job calls `order/terminate` for stopped cards that are INUSE, including those already in use when the refund was approved. Some card types refuse (`6001`), and an unused card cannot be terminated at all. A buyer who saved the QR code could still use it, so stopped cards are checked daily, and the request to the provider asks them to void the card. A card the provider cannot answer about is passed over until the next day; three in a row mean the provider is down, and the check goes on after them an hour later.
 
 **Platform cancellation** is a refund case with the id `CANCEL`, for the cards that have no refund yet. It also approves any request still open on that order. The buyer keeps nothing of a cancelled order, whatever a refund approved before it said. An order that was never paid is not a refund. Reading a cancelled order again changes nothing, unless a refund's total does.
 
@@ -278,7 +280,7 @@ Shopee and Lazada Buyer Refunds reach profit only through the platform's own num
 
 `(buyer paid − Buyer Refunds) × (1 − fee rate) − cost of bought cards − expected cost of cards still to buy + Provider Refunds`
 
-For 30 days after a refund is approved, or after its total changes, the platform's figures may not count it yet, and such figures do not settle the order: the same as the last ones read, or more than the buyer paid less the Buyer Refunds. An order already settled after the refund is estimated again when its figures come to more than the buyer kept; figures the same as before do not undo it. A first reading from before a refund no larger than the platform's fee passes this check; the profit is then off by at most that refund, and is corrected if the figures change within the 30 days. A platform-funded voucher can make correct figures come to more than the buyer kept; such an order settles once the 30 days are over.
+For 30 days after a refund is approved, or after its total changes, the platform's figures may not count it yet, and such figures do not settle the order: the same as the last ones read, or more than the buyer paid less the Buyer Refunds. An order already settled after the refund is estimated again when its figures come to more than the buyer kept; figures the same as before do not undo it. A first reading from before a refund no larger than the platform's fee passes this check; the profit is then off by at most that refund, and is corrected if the figures change within the 30 days. A platform-funded voucher can make correct figures come to more than the buyer kept; such an order settles once the 30 days are over. Its money is read once more after the 30 days, for a correction made after the last reading within them; until that reading succeeds, for up to 30 days more.
 
 A cancelled order's buyer keeps nothing, whatever its refunds said before ([section 9](#9-refunds)).
 

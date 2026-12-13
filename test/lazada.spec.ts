@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeLazada, LazadaTransaction } from '../fake-server/fake-lazada.js';
 import type { TodoEntry } from '../src/admin/api.js';
 import { LazadaApi, LazadaUnreachable, lazadaSign } from '../src/channels/lazada/lazada-api.js';
+import { financeWindows, LazadaMarketplace } from '../src/channels/lazada/lazada-marketplace.js';
 import { OrderIntake } from '../src/orders/order-intake.js';
 import { PricePublishJob } from '../src/pricing/price-publish-job.js';
 import { Secrets } from '../src/shared/secrets.js';
@@ -260,6 +261,113 @@ describe('a Lazada order', () => {
     expect(provider.calls).toHaveLength(2);
     expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92', 'eSIM cost -9.92']);
     expect((await app.profits.of(order.id))!.profitMyr).toBe('-19.84');
+  });
+});
+
+describe('reading Lazada', () => {
+  const ORDER = '400100200300';
+  const day = (text: string) => Date.parse(text);
+
+  it('waits for an order whose items Lazada first leaves out, and buys it once they come', async () => {
+    const app = await connected();
+    lazada.placeOrder(LZ1, { order_id: ORDER, time: now(app), lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    const items = lazada.sellers.get(LZ1)!.orders.get(ORDER)!.items;
+    const left = items.splice(0);
+    await lazada.push(LZ1, ORDER);
+    await app.marketplaceEvents();
+    expect(await db.order.count()).toBe(0); // not kept as paid for nothing
+
+    items.push(...left);
+    app.clock.advance(MINUTE);
+    await app.marketplaceEvents();
+    await bringEsims(app);
+
+    expect([provider.calls.length, await statuses(), (await orderOf(ORDER)).reviewNote]).toEqual([1, ['DELIVERED'], null]);
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92']);
+  });
+
+  it('finds every order changed, even when the list gets shorter while its pages are read', async () => {
+    const app = await connected();
+    const at = now(app) - 30 * MINUTE;
+    const older = Array.from({ length: 101 }, (_, i) => String(500100200300 + i));
+    for (const order_id of older) lazada.placeOrder(LZ1, { order_id, time: at, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+    const api = app.app.get(LazadaApi);
+    const call = api.call.bind(api);
+    let pages = 0;
+    vi.spyOn(api, 'call').mockImplementation(async (...args) => {
+      const answer = await call(...args);
+      // After the first page, the first order changes, and leaves the time asked about: the rest move up by one.
+      if (args[1] === '/orders/get' && ++pages === 1) lazada.updateItems(LZ1, older[0]!, now(app) + MINUTE, 'delivered');
+      return answer;
+    });
+
+    const found = await app.app.get(LazadaMarketplace).listUpdatedOrders(await app.shop('LZ1'), new Date(at - MINUTE), new Date(now(app) - MINUTE));
+
+    expect(older.filter((id) => !found.includes(id))).toEqual([]);
+    expect(pages).toBe(4); // read twice: 100 and 1, then 100 and none
+  });
+
+  it.each([
+    ['from a day to a later one', '2026-01-01T18:00:00+08:00', '2026-06-30T08:00:00+08:00', [['2026-01-01', '2026-06-29'], ['2026-06-30', '2026-06-30']]],
+    ['at midnight, Malaysian time', '2026-01-01T00:00:00+08:00', '2026-06-30T00:00:00+08:00', [['2026-01-01', '2026-06-29'], ['2026-06-30', '2026-06-30']]],
+    ['on the same day, from before 08:00 in Malaysia, which is the day before in UTC', '2026-01-01T07:00:00+08:00', '2026-01-01T23:59:00+08:00', [['2026-01-01', '2026-01-01']]],
+    ['in exactly 180 dates', '2026-01-01T12:00:00+08:00', '2026-06-29T01:00:00+08:00', [['2026-01-01', '2026-06-29']]],
+  ])('reads money in parts of at most 180 Malaysian dates, each date once: %s', (_, from, to, parts) => {
+    expect(financeWindows(day(from), day(to))).toEqual(parts);
+  });
+
+  it('settles an order older than 180 days with the money of today too, at any hour', async () => {
+    const app = await connected();
+    await ordered(app, ORDER, [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }]);
+    await bringEsims(app);
+    const reading = day('2026-06-30T08:00:00+08:00'); // before the hour of the day the order was made
+    lazada.sellers.get(LZ1)!.orders.get(ORDER)!.items[0]!.created_at = '2026-01-01T18:00:00+08:00';
+    lazada.updateItems(LZ1, ORDER, reading, 'delivered');
+    app.clock.advance(reading - now(app));
+    await app.authorize();
+    for (const [transaction_number, amount, transaction_date] of [['Item Price Credit', '14.88', '2026-01-02'], ['Payment Fee', '-0.30', '2026-06-30']] as const) {
+      lazada.putTransaction(LZ1, ORDER, { transaction_number, amount, fee_name: transaction_number, transaction_type: transaction_number, paid_status: 'Paid', transaction_date });
+    }
+
+    await app.settlements();
+
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`).sort()).toEqual([
+      'Item Price Credit 14.88',
+      'Payment Fee -0.30',
+      'eSIM cost -9.92',
+    ]);
+    expect(await app.profits.of((await orderOf(ORDER)).id)).toMatchObject({ profitMyr: '4.66', estimated: false }); // 14.88 - 0.30 - 9.92
+  });
+
+  it('finds every order whose reverse order changed, even when that list gets shorter while it is read', async () => {
+    const app = await connected();
+    const at = now(app) - 30 * MINUTE;
+    const ids = Array.from({ length: 11 }, (_, i) => String(500100200300 + i));
+    const reverse = (i: number, time: number) =>
+      lazada.putReverse(LZ1, {
+        reverse_order_id: `RV${String(i).padStart(2, '0')}`,
+        trade_order_id: ids[i]!,
+        request_type: 'ONLY_REFUND',
+        time,
+        lines: [{ reverse_order_line_id: `RL${i}`, trade_order_line_id: lineOf(ids[i]!), reverse_status: 'REFUND_INIT', refund_amount: 1488 }],
+      });
+    ids.forEach((order_id, i) => {
+      lazada.placeOrder(LZ1, { order_id, time: at - 60 * MINUTE, lines: [{ sku: 'LZ1-CN-DAY-1GB-03D', quantity: 1, price: 14.88 }] });
+      reverse(i, at);
+    });
+    const api = app.app.get(LazadaApi);
+    const call = api.call.bind(api);
+    let pages = 0;
+    vi.spyOn(api, 'call').mockImplementation(async (...args) => {
+      const answer = await call(...args);
+      // After the first page of 10, the first reverse order changes again, after the time asked about.
+      if (args[1] === '/reverse/getreverseordersforseller' && ++pages === 1) reverse(0, now(app) + MINUTE);
+      return answer;
+    });
+
+    const found = await app.app.get(LazadaMarketplace).listUpdatedOrders(await app.shop('LZ1'), new Date(at - MINUTE), new Date(now(app) - MINUTE));
+
+    expect(ids.filter((id) => !found.includes(id))).toEqual([]);
   });
 });
 

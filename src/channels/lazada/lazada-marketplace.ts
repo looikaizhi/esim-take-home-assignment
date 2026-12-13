@@ -20,6 +20,8 @@ const REVERSE_PAGE = 10;
 const TRANSACTION_PAGE = 500;
 /** More pages than any shop of ours has in one poll: Lazada repeating itself. */
 const MAX_PAGES = 100;
+/** How often a list that got shorter while it was read is read again. */
+const READS = 3;
 /** QueryTransactionDetails reads less than 180 days at a time. */
 const MAX_FINANCE_DAYS = 179;
 /** UpdatePriceQuantity changes at most 50 SKUs at a time. Lazada has no limit on a listing's price range. */
@@ -52,7 +54,7 @@ const time = z.string().transform((text, context) => {
 });
 const address = z.object({ phone: z.string().nullish(), address3: z.string().nullish() });
 
-const orderList = z.object({ data: z.object({ orders: z.array(z.object({ order_id: id })).default([]) }) });
+const orderList = z.object({ data: z.object({ countTotal: whole.optional(), orders: z.array(z.object({ order_id: id })).default([]) }) });
 const orderAnswer = z.object({
   data: z.object({
     order_id: id,
@@ -161,9 +163,7 @@ export class LazadaMarketplace implements MarketplaceAdapter {
 
   /** Orders, and orders whose reverse orders, changed in that time. */
   async listUpdatedOrders(shop: Shop, from: Date, to: Date): Promise<string[]> {
-    const changed = new Set<string>();
-    for (let page = 0; ; page++) {
-      if (page === MAX_PAGES) throw new LazadaUnreachable(`Lazada listed more than ${MAX_PAGES} pages of orders`);
+    const orders = await everyPage('orders', async (page) => {
       const { data } = orderList.parse(
         await this.call(shop, 'GET', '/orders/get', {
           update_after: from.toISOString(),
@@ -174,12 +174,11 @@ export class LazadaMarketplace implements MarketplaceAdapter {
           limit: ORDER_PAGE,
         }),
       );
-      for (const { order_id } of data.orders) changed.add(order_id);
-      if (data.orders.length < ORDER_PAGE) break;
-    }
+      return { items: data.orders, total: data.countTotal ?? null, last: data.orders.length < ORDER_PAGE };
+    });
     const modified = { ReverseOrderLineModifiedTimeRangeStart: from.getTime(), ReverseOrderLineModifiedTimeRangeEnd: to.getTime() };
-    for (const reverse of await this.reverseOrders(shop, modified)) changed.add(reverse.trade_order_id);
-    return [...changed];
+    const reverses = await this.reverseOrders(shop, modified);
+    return [...new Set([...orders.map((order) => order.order_id), ...reverses.map((reverse) => reverse.trade_order_id)])];
   }
 
   async fetchOrder(shop: Shop, externalOrderId: string): Promise<ChannelOrder | null> {
@@ -364,14 +363,14 @@ export class LazadaMarketplace implements MarketplaceAdapter {
     return itemsAnswer.parse(await this.call(shop, 'GET', '/order/items/get', { order_id: externalOrderId })).data;
   }
 
+  /** Each reverse order once, as last read. */
   private async reverseOrders(shop: Shop, filter: Params): Promise<ReverseOrder[]> {
-    const found: ReverseOrder[] = [];
-    for (let page_no = 1; page_no <= MAX_PAGES; page_no++) {
+    const found = await everyPage('reverse orders', async (page) => {
+      const page_no = page + 1;
       const { result } = reversePage.parse(await this.call(shop, 'GET', '/reverse/getreverseordersforseller', { ...filter, page_no, page_size: REVERSE_PAGE }));
-      found.push(...result.items);
-      if (result.items.length === 0 || page_no * REVERSE_PAGE >= result.total) return found;
-    }
-    throw new LazadaUnreachable(`Lazada listed more than ${MAX_PAGES} pages of reverse orders`);
+      return { items: result.items, total: result.total, last: result.items.length === 0 || page_no * REVERSE_PAGE >= result.total };
+    });
+    return [...new Map(found.map((reverse) => [reverse.reverse_order_id, reverse])).values()];
   }
 
   private call(shop: Shop, method: 'GET' | 'POST', path: string, params: Params): Promise<unknown> {
@@ -436,14 +435,46 @@ export function lazadaTime(text: string): Date | null {
   return Number.isNaN(at.getTime()) ? null : at;
 }
 
-/** Malaysian dates from the order's day to today, in parts QueryTransactionDetails takes. */
-function financeWindows(from: number, to: number): [string, string][] {
-  const day = (at: number) => new Date(at + MALAYSIA).toISOString().slice(0, 10);
+/** Malaysian dates from the order's day to today, each once, in parts QueryTransactionDetails takes. */
+export function financeWindows(from: number, to: number): [string, string][] {
+  // Each date as midnight UTC of that date, so that whole days are counted whatever the hour.
+  const dateOf = (at: number) => Date.parse(new Date(at + MALAYSIA).toISOString().slice(0, 10));
+  const text = (date: number) => new Date(date).toISOString().slice(0, 10);
+  const last = dateOf(to);
   const parts: [string, string][] = [];
-  for (let start = from; start <= to; start += (MAX_FINANCE_DAYS + 1) * DAY) {
-    parts.push([day(start), day(Math.min(start + MAX_FINANCE_DAYS * DAY, to))]);
+  for (let start = dateOf(from); start <= last; start += (MAX_FINANCE_DAYS + 1) * DAY) {
+    parts.push([text(start), text(Math.min(start + MAX_FINANCE_DAYS * DAY, last))]);
   }
   return parts;
+}
+
+interface Page<T> {
+  items: T[];
+  /** How many the whole list holds, as Lazada says with this page. */
+  total: number | null;
+  last: boolean;
+}
+
+/**
+ * Every page of a list Lazada pages by offset. One that gets shorter while it is read moves items
+ * back past a page read already: so it is read again from the start, up to 3 times, and every
+ * reading counts.
+ */
+async function everyPage<T>(what: string, read: (page: number) => Promise<Page<T>>): Promise<T[]> {
+  const found: T[] = [];
+  for (let reading = 1; ; reading++) {
+    let first: number | null = null;
+    let shorter = false;
+    for (let page = 0; ; page++) {
+      if (page === MAX_PAGES) throw new LazadaUnreachable(`Lazada listed more than ${MAX_PAGES} pages of ${what}`);
+      const { items, total, last } = await read(page);
+      found.push(...items);
+      first ??= total;
+      if (total !== null && first !== null && total < first) shorter = true;
+      if (last) break;
+    }
+    if (!shorter || reading === READS) return found;
+  }
 }
 
 function escapeXml(text: string): string {

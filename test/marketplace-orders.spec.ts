@@ -8,6 +8,7 @@ import { useTestDatabase } from './support/database.js';
 import { FakeProvider } from './support/fake-provider.js';
 import { cardsOf, MINUTE, order as websiteOrder } from './support/flow.js';
 import { assertInvariants } from './support/invariants.js';
+import { logIn } from './support/admin.js';
 import { buyer, paid, startMarketplace, unpaid } from './support/marketplace.js';
 
 const db = useTestDatabase();
@@ -180,6 +181,86 @@ describe('a marketplace order', () => {
     await app.pushed('SP1', '260115ABC');
 
     expect((await orders())[0]).toMatchObject({ reviewNote: null, channelStatus: 'SHIPPED' });
+  });
+
+  it('is found by polling when the first polls of a shop fail: from 10 minutes before the first try', async () => {
+    const app = await start();
+    await app.platformHas('SP1', paid());
+    const shopee = app.marketplace('SHOPEE');
+    const list = shopee.listUpdatedOrders.bind(shopee);
+    let down = true;
+    const asked = vi.spyOn(shopee, 'listUpdatedOrders').mockImplementation(async (...args) => (down ? Promise.reject(new Error('Shopee is down')) : list(...args)));
+    const firstTry = app.clock.now().getTime();
+
+    await app.polls();
+    app.clock.advance(12 * MINUTE);
+    await app.polls();
+    down = false;
+    app.clock.advance(12 * MINUTE);
+    await app.polls();
+    await app.purchases();
+
+    const sp1 = await db.shop.findUniqueOrThrow({ where: { code: 'SP1' } });
+    const froms = asked.mock.calls.filter(([shop]) => shop.id === sp1.id).map(([, from]) => from.getTime());
+    expect(froms).toEqual([firstTry - 10 * MINUTE, firstTry - 10 * MINUTE, firstTry - 10 * MINUTE]);
+    expect([await db.order.count(), provider.calls.length]).toEqual([1, 2]);
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+    expect((await db.financeEntry.findMany()).map((e) => `${e.label} ${e.amountMyr.toFixed(2)}`)).toEqual(['eSIM cost -9.92', 'eSIM cost -9.92']);
+  });
+
+  it('stays ignored when an admin ignores it while it is being tried, and a retry meanwhile starts afresh', async () => {
+    const app = await start();
+    const admin = await logIn(app.app);
+    const shop = await db.shop.findUniqueOrThrow({ where: { code: 'SP1' } });
+    const order = paid();
+    const failThrice = async (externalOrderId: string) => {
+      await app.push(shop, externalOrderId); // the platform does not have it yet
+      for (let i = 0; i < 3; i++) {
+        app.clock.advance(5 * MINUTE);
+        await app.marketplaceEvents();
+      }
+      return db.inboundEvent.findFirstOrThrow({ where: { processedAt: null } });
+    };
+    const event = await failThrice(order.externalOrderId);
+    expect(event.tries).toBe(3);
+    const shopee = app.marketplace('SHOPEE');
+    vi.spyOn(shopee, 'isConnected').mockImplementationOnce(async () => {
+      await admin.post(`events/${event.id}/ignore`).expect(204);
+      return false; // so it would wait 10 minutes
+    });
+    app.clock.advance(5 * MINUTE);
+    await app.marketplaceEvents();
+    await app.platformHas('SP1', order);
+    app.clock.advance(11 * MINUTE);
+    await app.marketplaceEvents();
+
+    expect(await db.inboundEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ processedAt: expect.any(Date), nextRunAt: null });
+    expect([await db.order.count(), provider.calls.length]).toEqual([0, 0]);
+
+    // Retried by an admin while it waits for its shop, which it had never tried: it runs now, not in 10 minutes.
+    const waiting = { ...order, externalOrderId: '260115WAIT' };
+    await app.push(shop, waiting.externalOrderId);
+    const fresh = await db.inboundEvent.findFirstOrThrow({ where: { processedAt: null } });
+    app.clock.advance(MINUTE);
+    vi.spyOn(shopee, 'isConnected').mockImplementationOnce(async () => {
+      await admin.post(`events/${fresh.id}/retry`).expect(204);
+      return false;
+    });
+    await app.marketplaceEvents();
+    await app.platformHas('SP1', waiting);
+    await app.marketplaceEvents();
+    expect(await db.order.count()).toBe(1);
+    for (const call of provider.calls) await app.notify(provider.issuedWebhook(call.idempotencyKey));
+
+    // Retried by an admin while it fails once more: it keeps its fresh start, not 4 tries.
+    const again = await failThrice('260115XYZ');
+    vi.spyOn(shopee, 'isConnected').mockImplementationOnce(async () => {
+      await admin.post(`events/${again.id}/retry`).expect(204);
+      return true;
+    });
+    app.clock.advance(5 * MINUTE);
+    await app.marketplaceEvents();
+    expect(await db.inboundEvent.findUniqueOrThrow({ where: { id: again.id } })).toMatchObject({ tries: 0, processedAt: null });
   });
 
   it('keeps polling past an order it cannot read, and tries that one again later', async () => {

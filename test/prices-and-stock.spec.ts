@@ -296,7 +296,6 @@ describe('prices', () => {
     expect(await published('SP1-CN-DAY-1GB-03D')).toEqual(['18.00']);
     expect(await belowCost()).toEqual(['SP1-CN-DAY-1GB-03D: RM 14.76 after the fee, cost RM 16.00']);
   });
-
 });
 
 describe('stock', () => {
@@ -321,6 +320,19 @@ describe('stock', () => {
     await app.syncProducts();
     await app.publish();
     expect(await inStock(...skus)).toEqual([true, true, true, true]);
+  });
+
+  it('is left alone when the provider lists a product twice, as another one is then missing', async () => {
+    const app = await start();
+    await app.publish();
+    const [first, , ...rest] = provider.products;
+    provider.products = [first!, first!, ...rest]; // as many as before
+
+    await expect(app.syncProducts()).rejects.toThrow('listed a product twice');
+    await app.publish();
+
+    expect(await db.providerProduct.count({ where: { active: false } })).toBe(0);
+    expect([app.shopee.stockPushes, app.lazada.stockPushes]).toEqual([[], []]);
   });
 
   it('is left alone when a page of the product list cannot be read', async () => {

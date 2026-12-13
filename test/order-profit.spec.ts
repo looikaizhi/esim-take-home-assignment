@@ -476,7 +476,7 @@ describe('a refund after settlement', () => {
     expect(await escrow()).toEqual([['Escrow', '0.00']]);
   });
 
-  it('keeps reading for 30 days, because the platform can take its time', async () => {
+  it('keeps reading for 30 days, because the platform can take its time, and once after them', async () => {
     const app = await start();
     await settled(app);
     await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
@@ -486,13 +486,40 @@ describe('a refund after settlement', () => {
 
     await settles(app, 'SHOPEE', [['escrow', 'Escrow', '-1.00']]);
     app.clock.advance(28 * DAY);
-    await app.settlements();
+    await app.settlements(); // day 29
     expect(await shown(app)).toEqual(['-41.00', 'settled']);
 
+    // Corrected after the last reading within the 30 days: the reading once they are over finds it.
+    app.clock.advance(DAY / 2);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '-2.00']]);
+    app.clock.advance(DAY + DAY / 2);
+    await app.settlements(); // day 31
+    expect([await escrow(), await shown(app)]).toEqual([[['Escrow', '-2.00']], ['-42.00', 'settled']]);
+
     await settles(app, 'SHOPEE', [['escrow', 'Escrow', '99.00']]);
+    await nextDay(app);
+    expect(await escrow()).toEqual([['Escrow', '-2.00']]); // read since the 30 days ended: no more
+  });
+
+  it.each([
+    ['fails', () => Promise.reject(new Error('Shopee is down'))],
+    ['answers nothing', () => Promise.resolve(null)],
+  ])('reads once after the 30 days again the next day, when that reading %s', async (_, answer) => {
+    const app = await start();
+    await settled(app);
+    await reports(app, 'SHOPEE', marketplaceOrder('SHOPEE', 1), [refunded(1, '60.00')]);
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '-1.00']]);
+    app.clock.advance(29 * DAY);
+    await app.settlements(); // day 29
+    await settles(app, 'SHOPEE', [['escrow', 'Escrow', '-2.00']]);
+    vi.spyOn(app.marketplace('SHOPEE'), 'fetchSettlement').mockImplementationOnce(answer);
+
     app.clock.advance(2 * DAY);
-    await app.settlements();
+    await app.settlements(); // day 31: nothing read
     expect(await escrow()).toEqual([['Escrow', '-1.00']]);
+    await nextDay(app);
+
+    expect([await escrow(), await shown(app)]).toEqual([[['Escrow', '-2.00']], ['-42.00', 'settled']]);
   });
 
   it('is estimated again when figures read after it settled come to more than the buyer kept, until 30 days have passed', async () => {
