@@ -32,7 +32,7 @@ import { AppLogger } from '../src/shared/logger.js';
 import { Decimal, roundMoney } from '../src/shared/money.js';
 
 /** The same four sales on every channel. One card of every sale but the first is refunded. */
-const SALES: { name: string; productCode: string; quantity: number; refund?: { used: boolean; providerUsd?: string }; story: string }[] = [
+const SALES: { name: string; productCode: string; quantity: number; refund?: { used: boolean; providerUsd?: string; buyerShare?: string }; story: string }[] = [
   { name: 'A sold', productCode: 'A-0047-ES-AU-K7-MQ-D-7D/60D-1GB', quantity: 2, story: 'sold, and not refunded' },
   {
     name: 'B refunded unused',
@@ -45,8 +45,8 @@ const SALES: { name: string; productCode: string; quantity: number; refund?: { u
     name: 'C refunded used',
     productCode: 'A-0093-ES-AU-T-K7-5D/60D-10GB',
     quantity: 1,
-    refund: { used: true, providerUsd: '2.00' },
-    story: 'refunded after use; the provider returns USD 2.00',
+    refund: { used: true, providerUsd: '2.00', buyerShare: '0.5' },
+    story: 'refunded after use; the buyer gets half back, and the provider USD 2.00',
   },
   {
     name: 'D 1 of 3 refunded',
@@ -130,7 +130,8 @@ async function runWith(
         const product = products.get(sale.productCode)!;
         const price = targetPriceMyr(product.netPriceUsd, null, config.pricing);
         const paid = price.times(sale.quantity);
-        return { ...sale, channel, shop: shops.get(shop)!, externalOrderId: `DEMO-${shop}-${sale.name[0]}`, sku: sku(shop, product), product, price, paid };
+        const back = sale.refund?.buyerShare ? roundMoney(price.times(sale.refund.buyerShare)) : price;
+        return { ...sale, channel, shop: shops.get(shop)!, externalOrderId: `DEMO-${shop}-${sale.name[0]}`, sku: sku(shop, product), product, price, paid, back };
       }),
     );
     type DemoOrder = (typeof orders)[number];
@@ -172,7 +173,7 @@ async function runWith(
           return_sn: `${sn}-R1`,
           order_sn: sn,
           status: 'ACCEPTED',
-          refund_amount: Number(order.price.toFixed(2)),
+          refund_amount: Number(order.back.toFixed(2)),
           create_time: shopeeSeconds,
           time: shopeeSeconds + 1,
           item: [{ item_id: line!.item_id, model_id: line!.model_id, amount: 1, item_price: Number(order.price.toFixed(2)) }],
@@ -195,7 +196,7 @@ async function runWith(
           trade_order_id: id,
           request_type: 'ONLY_REFUND',
           time: now.getTime() + 1_000,
-          lines: [{ reverse_order_line_id: `${id}-R1-1`, trade_order_line_id: item!.order_item_id, reverse_status: 'REFUND_SUCCESS', refund_amount: Number(order.price.times(100).toFixed(0)) }],
+          lines: [{ reverse_order_line_id: `${id}-R1-1`, trade_order_line_id: item!.order_item_id, reverse_status: 'REFUND_SUCCESS', refund_amount: Number(order.back.times(100).toFixed(0)) }],
         });
         lazada.updateItems(LAZADA_SELLER, id, now.getTime() + 1_000, 'returned', [item!.order_item_id]);
       }
@@ -250,7 +251,7 @@ async function runWith(
         const { id } = await post(`/orders/${pageToken}/refunds`, { requestId: 'R1', cards: [card.id] });
         // As an admin does: having looked at whether the eSIM was used.
         const seen = Object.fromEntries((await app.get(Refunds).review(id)).map((reviewed) => [reviewed.cardId, reviewed.usage]));
-        await app.get(Refunds).approve(id, { seen, amounts: order.refund!.used ? { [card.id]: order.price.toFixed(2) } : {} });
+        await app.get(Refunds).approve(id, { seen, amounts: order.refund!.used ? { [card.id]: order.back.toFixed(2) } : {} });
       } else {
         await changes(order, true);
         // Three alike, and the platform does not say which one: an admin does.
@@ -332,20 +333,20 @@ async function runWith(
   }
 }
 
-/** The order's money as the platform would report it. It gives its fee back with a refund. */
-function settlement(order: { channel: Channel; paid: Decimal; price: Decimal }, feeRate: Decimal, at: Date): ChannelSettlement {
+/** The order's money as the platform would report it. It gives back its fee on what it refunds. */
+function settlement(order: { channel: Channel; paid: Decimal; back: Decimal }, feeRate: Decimal, at: Date): ChannelSettlement {
   const entry = (id: string, label: string, amountMyr: Decimal) => ({ id, label, amountMyr, at });
   const fee = roundMoney(order.paid.times(feeRate));
-  const returned = roundMoney(order.price.times(feeRate));
+  const returned = roundMoney(order.back.times(feeRate));
   return {
     complete: true,
     entries:
       order.channel === 'SHOPEE'
-        ? [entry('escrow', 'Escrow', order.paid.minus(fee).minus(order.price).plus(returned))]
+        ? [entry('escrow', 'Escrow', order.paid.minus(fee).minus(order.back).plus(returned))]
         : [
             entry('1', 'Item price', order.paid),
             entry('2', 'Fees', fee.neg()),
-            entry('3', 'Item price returned', order.price.neg()),
+            entry('3', 'Item price returned', order.back.neg()),
             entry('4', 'Fees returned', returned),
           ],
   };

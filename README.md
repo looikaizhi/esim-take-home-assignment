@@ -259,7 +259,7 @@ The three kinds of refund on each channel, for a card that sells at RM 60 and co
 Channel  Destination  Type       Cards  Refunded  Refund rate  Profit
 Shopee   China        Day pass       3         1       33.33%    8.35  estimated
 Shopee   Singapore    Day pass       3         1       33.33%    5.41
-Shopee   Vietnam      Data plan      1         1      100.00%  -23.84
+Shopee   Vietnam      Data plan      1         1      100.00%   -4.26
 ```
 
 It answers the question a seller of eSIMs has every month: **what should we sell more of, reprice, or stop selling, and where?**

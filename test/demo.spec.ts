@@ -23,8 +23,12 @@ describe('the demo', () => {
         // 54.48 x 0.82 - 36.32
         'Shopee  A sold  54.48  44.67  -36.32  0.00  8.35  estimated',
         'Lazada  B refunded unused  58.20  0.00  -38.80  38.80  0.00',
-        // The gateway keeps 3% of 47.76
-        'Website  C refunded used  47.76  -1.43  -31.84  8.00  -25.27',
+        // Half of 47.76 back: 47.76 - 8.60 fee - 23.88 + 4.30 fee returned = 19.58, - 31.84 + 8.00
+        'Shopee  C refunded used  47.76  19.58  -31.84  8.00  -4.26',
+        // 47.76 - 1.43 the gateway keeps - 23.88 = 22.45, - 31.84 + 8.00
+        'Website  C refunded used  47.76  22.45  -31.84  8.00  -1.39',
+        // 47.76 - 3.82 fee - 23.88 + 1.91 fee returned = 21.97, - 31.84 + 8.00
+        'Lazada  Vietnam  Data plan  1  1  100.00%  -1.87',
         // 52.92 - 1.59 - 17.64 - 35.28 + 11.76
         'Website  D 1 of 3 refunded  52.92  33.69  -35.28  11.76  10.17',
         // 16.53, and the fee of the one refunded: 58.20 x 0.03
