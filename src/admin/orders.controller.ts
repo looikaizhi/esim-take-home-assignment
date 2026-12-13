@@ -23,6 +23,8 @@ const listQuery = z.object({
   search: z.string().trim().default(''),
   channel: z.enum(['SHOPEE', 'LAZADA', 'WEBSITE']).optional(),
 });
+/** Prisma hands `contains` to LIKE as it is: escaped, `%`, `_` and `\` match only themselves. */
+const likeLiteral = (text: string) => text.replace(/[\\%_]/g, '\\$&');
 const retryRequest = z.object({ productCode: z.string().min(1).optional() });
 const productChoice = z.object({ productCode: z.string().min(1) });
 
@@ -44,7 +46,7 @@ export class AdminOrdersController {
   async list(@Query() query: unknown): Promise<OrderList> {
     const { page, search, channel } = parseBody(listQuery, query);
     const where = {
-      externalOrderId: { contains: search, mode: 'insensitive' as const },
+      externalOrderId: { contains: likeLiteral(search), mode: 'insensitive' as const },
       ...(channel ? { shop: { channel } } : {}),
     };
     const orders = await this.database.order.findMany({
