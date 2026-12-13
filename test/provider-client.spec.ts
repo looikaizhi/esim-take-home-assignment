@@ -14,8 +14,11 @@ beforeEach(async () => {
     lateAfterMs: 1_000,
   });
   fake.misbehave(); // nothing queued
-  client = new HttpProviderGateway({ baseUrl: fake.url, accountId: 'CHANNEL_001', secret: 'client-test-secret', timeoutMs: 300 });
+  client = withTimeLimit(10_000); // as the system has it
 });
+/** A client that gives up on a call after this long. */
+const withTimeLimit = (timeoutMs: number) =>
+  new HttpProviderGateway({ baseUrl: fake.url, accountId: 'CHANNEL_001', secret: 'client-test-secret', timeoutMs });
 afterEach(() => fake.close());
 
 describe('the provider client', () => {
@@ -64,10 +67,14 @@ describe('the provider client', () => {
     ['a code we do not know', { reply: { code: '7777' } }, { kind: 'unknown', reason: 'Code 7777' }],
     ['too many requests (0429)', { reply: { code: '0429' } }, { kind: 'unknown', reason: 'Code 0429' }],
     ['a server error', { httpStatus: 502 }, { kind: 'unknown', reason: 'HTTP 502' }],
-    ['no answer within the time limit', 'accept-then-time-out', { kind: 'unknown', reason: 'No answer within 300 ms' }],
   ] as const)('reads %s', async (_, misbehaviour, expected) => {
     fake.misbehave(misbehaviour);
     expect(await client.createOrder(order('k1'))).toEqual(expected);
+  });
+
+  it('reads no answer within the time limit', async () => {
+    fake.misbehave('accept-then-time-out'); // answers after 1 s
+    expect(await withTimeLimit(300).createOrder(order('k1'))).toEqual({ kind: 'unknown', reason: 'No answer within 300 ms' });
   });
 
   it('gets one new token when two calls find theirs expired at once', async () => {
@@ -82,16 +89,18 @@ describe('the provider client', () => {
   });
 
   it('gives up within its time limit in all, however many requests a call takes', async () => {
+    const client = withTimeLimit(1_000);
     await client.createOrder(order('k0'));
-    // Each request answers within 300 ms: refused (2003), a new token in 200, the order in 200.
+    // Each request answers within 1 s: refused (2003), a new token in 900 ms, the order in 900.
+    // With a limit per request the call would take 1.8 s at least.
     fake.expireToken();
-    fake.slowTokens(200);
-    fake.options.lateAfterMs = 200;
+    fake.slowTokens(900);
+    fake.options.lateAfterMs = 900;
     fake.misbehave('accept-then-time-out');
     const started = Date.now();
 
-    expect(await client.createOrder(order('k1'))).toEqual({ kind: 'unknown', reason: 'No answer within 300 ms' });
-    expect(Date.now() - started).toBeLessThan(450);
+    expect(await client.createOrder(order('k1'))).toEqual({ kind: 'unknown', reason: 'No answer within 1000 ms' });
+    expect(Date.now() - started).toBeLessThan(1_500);
   });
 
   it('cannot tell when the provider cannot be reached', async () => {
