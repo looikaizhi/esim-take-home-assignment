@@ -2,6 +2,8 @@
 
 Sells one provider's 570 eSIMs on our website, Shopee MY and Lazada MY. It groups them into listings for each shop, prices and publishes them, buys an eSIM from the provider for every unit paid for, delivers it, and follows refunds and profit. The design is in [docs/design.md](docs/design.md).
 
+[video/demo.mp4](video/demo.mp4) (2½ minutes, no sound) follows one website order of 3 eSIMs to the ledger: how the listings are grouped, the order, duplicate webhooks and a replayed order, a refund of 1 card of 3, the profit and the report.
+
 [Start](#start) · [Listing grouping](#listing-grouping) · [Database](#database) · [How it works](#how-it-works) · [Refunds and profit](#refunds-and-profit) · [Test](#test) · [Tools](#tools-and-why) · [Assumptions](#assumptions) · [Next](#with-more-time) · [More documents](#where-things-are)
 
 ## Start
@@ -242,6 +244,7 @@ Everything runs in one Node process. Background work (buying, delivering, pollin
 | `docs/refunds-and-profit.md` | Refunds, profit and the report, in full |
 | `docs/trying-it-by-hand.md` | The buyer's order page, the admin pages, the fakes, `npm run demo` |
 | `docs/interactive-demo.md` | The guided browser demo, `npm run showcase` |
+| `video/demo.mp4` | One order followed to the ledger, in 2½ minutes |
 | `docs/provider-api.md`, `data/provider-products.json` | The assignment's provider API and catalogue, unchanged |
 | `admin-ui/` | The admin pages, in React |
 | `demo/` | `npm run demo` |
