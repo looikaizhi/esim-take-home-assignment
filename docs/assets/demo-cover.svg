@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 224" width="1120" height="224" fill="none">
+  <title>One order to the ledger</title>
+  <desc>Play the silent two-and-a-half-minute demo of an order for three eSIMs.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2=".2">
+      <stop stop-color="#102831"/>
+      <stop offset=".56" stop-color="#123840"/>
+      <stop offset="1" stop-color="#075b58"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#2cdbb3" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#2cdbb3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card" x2=".85" y2="1">
+      <stop stop-color="#a9ffde"/>
+      <stop offset="1" stop-color="#37cdb0"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="1" y2="1">
+      <stop stop-color="#fff9da"/>
+      <stop offset="1" stop-color="#f5c16b"/>
+    </linearGradient>
+    <pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.15" fill="#a6f6de" opacity=".22"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1120" height="224" rx="20"/></clipPath>
+    <path id="sim" d="M18 0h50q7 0 12 5l27 27q5 5 5 12v72q0 18-18 18H18Q0 134 0 116V18Q0 0 18 0Z"/>
+    <g id="contact">
+      <rect width="70" height="57" rx="10" fill="url(#gold)" stroke="#7e6538" stroke-width="1.65"/>
+      <path d="M23 0v14q0 5-5 5H0m47-19v14q0 5 5 5h18M0 38h18q5 0 5 5v14m24 0V43q0-5 5-5h18M35 0v22q0 6-6 6h-6m12 29V35q0-6 6-6h6"
+        stroke="#806439" stroke-width="1.65" stroke-linecap="round"/>
+    </g>
+    <g id="signal" stroke="currentColor" stroke-width="4.7" stroke-linecap="round">
+      <path d="M0 0v-3M10 0v-10M20 0v-17"/>
+    </g>
+    <g id="point">
+      <circle r="9" fill="#63efc6" opacity=".14"/>
+      <circle r="4" fill="#8af6d7"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#background)" d="M0 0h1120v224H0z"/>
+    <ellipse cx="890" cy="120" rx="302" ry="239" fill="url(#light)"/>
+    <path fill="url(#dots)" d="M610 0h510v224H610z"/>
+    <g transform="translate(881 121) rotate(-23)" stroke="#adffeb" stroke-width="1.2" opacity=".17">
+      <circle r="186"/>
+      <ellipse rx="150" ry="186"/>
+      <ellipse rx="86" ry="186"/>
+      <path d="M0-186v372M-186 0h372M-173-68Q0-24 173-68M-173 68Q0 24 173 68M-131-132Q0-74 131-132M-131 132Q0 74 131 132"/>
+    </g>
+    <g stroke="#77e8c8" stroke-width="1.6" opacity=".58">
+      <path d="M630 77h75l33 33h84m130 12h60l44-44h64M742 0v25l41 41h59m78 92h90l33 33h77"/>
+      <path d="M584 208h69l53-53h119m93-84h71l53-53h78" stroke-dasharray="4 6"/>
+    </g>
+    <use href="#point" x="630" y="77"/>
+    <use href="#point" x="706" y="155"/>
+    <use href="#point" x="1056" y="78"/>
+    <use href="#point" x="1043" y="191"/>
+    <g transform="translate(756 62) rotate(-17 56 67)">
+      <use href="#sim" y="5" fill="#062d33"/>
+      <use href="#sim" fill="#15555b" stroke="#72d4c4" stroke-width="1.6"/>
+      <use href="#signal" x="22" y="35" color="#7de1c9"/>
+      <use href="#contact" x="21" y="55" opacity=".68"/>
+    </g>
+    <g transform="translate(894 57) rotate(16 56 67)">
+      <use href="#sim" y="5" fill="#052e36"/>
+      <use href="#sim" fill="#148c82" stroke="#7ee4cb" stroke-width="1.6"/>
+      <path d="M77 3v21q0 11 11 11h21" fill="#85e6cd" opacity=".68"/>
+      <use href="#contact" x="21" y="55" opacity=".8"/>
+    </g>
+    <g transform="translate(821 32) rotate(-4 56 67) scale(1.08)">
+      <use href="#sim" y="6" fill="#065f5d" stroke="#063940" stroke-width="2"/>
+      <use href="#sim" fill="url(#card)" stroke="#c1ffee" stroke-width="1.65"/>
+      <path d="M77 3v21q0 11 11 11h21" fill="#179983"/>
+      <use href="#signal" x="23" y="35" color="#095b54"/>
+      <use href="#contact" x="21" y="55"/>
+    </g>
+    <circle cx="86" cy="112" r="44" stroke="#75efd0" stroke-opacity=".3" stroke-width="1.5"/>
+    <circle cx="86" cy="112" r="35" fill="#80f3d2"/>
+    <path d="M78 99q0-3 3-1l20 12q3 2 0 4l-20 12q-3 2-3-1Z" fill="#0b3c40"/>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="162" y="75" fill="#8af3d5" font-size="15" font-weight="700" letter-spacing="3">VIDEO DEMO</text>
+      <text x="160" y="125" fill="#f8fffd" font-size="43" font-weight="700" letter-spacing="-1.5">One order to the ledger</text>
+      <text x="162" y="162" fill="#c0dcd9" font-size="21">2½ minutes  ·  No sound</text>
+    </g>
+  </g>
+</svg>
